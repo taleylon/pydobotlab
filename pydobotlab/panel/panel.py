@@ -45,6 +45,7 @@ from .widgets import AlarmBanner, CoordReadout, JogPad, JumpParamsCard, version_
 
 POSE_ENTRY_TEXT = PANEL_CONFIG["pose_entry"]
 CONNECTION_TEXT = PANEL_CONFIG["connection"]
+FIRMWARE_TEXT = PANEL_CONFIG["firmware"]
 
 
 def slider_percent(speed_ratio: float) -> int:
@@ -345,6 +346,9 @@ class ControlPanel(QMainWindow):
         root.addWidget(self._effector)
 
         self.setStatusBar(QStatusBar())
+        self._firmware_label = QLabel(FIRMWARE_TEXT["unknown"])
+        self._firmware_label.setObjectName("version")
+        self.statusBar().addPermanentWidget(self._firmware_label)
         self._version_label = version_label()
         self.statusBar().addPermanentWidget(self._version_label)
 
@@ -683,6 +687,7 @@ class ControlPanel(QMainWindow):
             self._status_label.setStyleSheet("color:#7ce070; font-weight:600;")
             self._reconnect_button.setVisible(False)
             self.statusBar().showMessage(f"Connected to {self._label}", 3000)
+            self.show_firmware_version()
             self.apply_saved_speed()
             self.start_streaming()
         else:
@@ -697,6 +702,17 @@ class ControlPanel(QMainWindow):
                 pass
         homing = self._home_worker is not None
         self.set_controls_enabled(connected and not homing)
+
+    def show_firmware_version(self) -> None:
+        """Show the arm's firmware version in the status bar."""
+        try:
+            major, minor, revision = self._bot.get_device_version()
+        except (DobotConnectionError, DobotTimeoutError):
+            self._firmware_label.setText(FIRMWARE_TEXT["unknown"])
+            return
+        self._firmware_label.setText(
+            FIRMWARE_TEXT["version"].format(major=major, minor=minor, revision=revision)
+        )
 
     def set_controls_enabled(self, enabled: bool) -> None:
         """Enable or disable every control that sends a command to the arm."""

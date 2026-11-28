@@ -54,6 +54,12 @@ text = "The panel could not start its connection service on port {port}: {error}
 [connection]
 not_responding = "The arm is not responding. Check that it is turned on and its USB cable is connected, then press Reconnect."
 
+# The arm's firmware version, in the status bar. {major}, {minor} and
+# {revision} are the numbers the arm reports.
+[firmware]
+version = "firmware v{major}.{minor}.{revision}"
+unknown = "firmware: unknown"
+
 # A target typed into the pose readout. {name} is X, Y, Z, R, or J1 to J4,
 # {value} the typed value, and {error} the error's first line.
 [pose_entry]
