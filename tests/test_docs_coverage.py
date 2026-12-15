@@ -24,7 +24,6 @@ from pydobotlab import (
     PTPMode,
 )
 from pydobotlab.broker import DobotBroker
-from pydobotlab.protocol import Frame
 
 API_DOCS = Path(__file__).parent.parent / "docs" / "api"
 
@@ -60,7 +59,7 @@ HEADING_IDS = set(HEADING_ID.findall(API_TEXT))
 REQUIRED_NAMES = sorted(
     {*pydobotlab.__all__, "__version__"}
     | set().union(
-        *(public_members(cls) for cls in (Magician, Pose, AlarmSet, Frame, DobotBroker, Discovery))
+        *(public_members(cls) for cls in (Magician, Pose, AlarmSet, DobotBroker, Discovery))
     )
     | {field.name for cls in (PortInfo, DiscoveredDobot, ProbeFailure) for field in fields(cls)}
     | {

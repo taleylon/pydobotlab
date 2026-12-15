@@ -12,7 +12,8 @@ from unittest.mock import Mock, call
 
 import pytest
 
-from pydobotlab import CommandID, Magician, PTPMode
+from pydobotlab import Magician, PTPMode
+from pydobotlab.commands import CommandID
 from pydobotlab.protocol import pack, unpack
 
 

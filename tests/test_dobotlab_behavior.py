@@ -14,8 +14,8 @@ import pytest
 
 from pydobotlab import (
     Alarm,
-    CommandID,
     DobotAlarmError,
+    DobotHomingError,
     DobotKinematicError,
     DobotLostStepError,
     DobotOverspeedError,
@@ -23,8 +23,10 @@ from pydobotlab import (
     Magician,
 )
 from pydobotlab.alarms import alarm_error, decode_alarms, encode_alarms
+from pydobotlab.commands import CommandID
+from pydobotlab.config import default_config, get_config, set_config
 from pydobotlab.protocol import pack, unpack
-from pydobotlab.simulator import FakeDobot, install_simulator, stop_all
+from pydobotlab.simulator import FakeDobot, get_or_create_fake, install_simulator, stop_all
 
 UNREACHABLE = {"x": -200, "y": 0, "z": 50, "r": 0}  # behind the base
 
@@ -129,6 +131,26 @@ def test_set_home_raises_for_an_alarm_that_comes_back_after_homing(robot, monkey
     assert position(robot) == (200, 0, 50)  # homing itself ran
 
 
+def test_set_home_raises_when_the_arm_stops_before_home(robot):
+    config = default_config()
+    config["motion"]["home_stall_seconds"] = 0.5
+    set_config(config)
+    robot.ptp(mode=1, x=250, y=0, z=0, r=0)
+    get_or_create_fake("/dev/sim0")._queue_running = False  # homing neither moves nor ends
+    with pytest.raises(DobotHomingError, match="Something may be blocking the arm"):
+        robot.set_home()
+    assert robot.ptp(mode=1, x=230, y=0, z=30, r=0) is True  # the arm takes new commands
+    assert position(robot) == (230, 0, 30)
+    assert robot.set_home() is True  # and homes again
+    assert position(robot) == (200, 0, 50)
+
+
+def test_device_time_counts_from_when_the_arm_started(robot):
+    assert robot.get_device_time() >= 60_000  # the simulated arm started a minute ago
+    get_or_create_fake("/dev/sim0").restart()
+    assert robot.get_device_time() < 1_000
+
+
 def test_commands_queued_before_an_alarm_do_not_resume_after_clearing(robot):
     with pytest.raises(DobotKinematicError):
         with robot.batch():
@@ -139,19 +161,48 @@ def test_commands_queued_before_an_alarm_do_not_resume_after_clearing(robot):
     assert position(robot) == (200, 0, 50)
 
 
-def test_clear_alarm_raises_and_keeps_an_alarm_whose_cause_remains():
+def arm_with_lasting_alarms(alarms: list[Alarm]) -> Magician:
+    """An arm whose alarms stay active whatever is sent to it."""
     arm = Magician(auto_start_queue=False)
     arm._transport = Mock(is_open=True)
-    limit = encode_alarms([Alarm.LIMIT_POS_J2])
+    encoded = encode_alarms(alarms)
 
     def send_frame(command_id, control, params):
         if command_id == CommandID.GET_ALARMS_STATE:
-            return unpack(pack(command_id, 0, limit))
+            return unpack(pack(command_id, 0, encoded))
         return unpack(pack(command_id, control))
 
     arm._transport.send_frame.side_effect = send_frame
+    return arm
+
+
+def test_clear_alarm_raises_and_keeps_an_alarm_whose_cause_remains():
+    arm = arm_with_lasting_alarms([Alarm.LIMIT_POS_J2])
     with pytest.raises(DobotKinematicError, match="still active after clear_alarm"):
         arm.clear_alarm()
+
+
+def test_a_limit_alarm_says_to_jog_the_arm_back():
+    messages = get_config()["messages"]
+    arm = arm_with_lasting_alarms([Alarm.LIMIT_POS_PARALLELOGRAM])
+    with pytest.raises(DobotKinematicError) as raised:
+        arm.ensure_no_alarms()
+    assert messages["limit_alarm_remedy"] in str(raised.value)
+    assert "X- or J3+" in str(raised.value)
+    with pytest.raises(DobotKinematicError) as raised:
+        arm.clear_alarm()
+    assert messages["limit_alarm_persists_remedy"] in str(raised.value)
+
+
+def test_other_alarms_say_to_clear_them():
+    messages = get_config()["messages"]
+    arm = arm_with_lasting_alarms([Alarm.PUBLIC_ANGLE_SENSOR_READ])
+    with pytest.raises(DobotSystemAlarmError) as raised:
+        arm.ensure_no_alarms()
+    assert messages["alarm_remedy"] in str(raised.value)
+    with pytest.raises(DobotSystemAlarmError) as raised:
+        arm.clear_alarm()
+    assert messages["alarm_persists_remedy"] in str(raised.value)
 
 
 @pytest.mark.parametrize(

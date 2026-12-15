@@ -342,6 +342,37 @@ def test_a_garbled_reply_keeps_the_port_open(broker):
         client.close()
 
 
+def test_a_command_no_function_sends_is_refused_and_not_sent(broker):
+    """A client that builds its own frame, without pydobotlab.protocol.pack,
+    still cannot reach the arm with it."""
+    import socket
+
+    from pydobotlab import DobotCommandNotAllowedError
+    from pydobotlab.broker_protocol import receive_frame_bytes, send_frame_bytes
+
+    payload = bytes((30, 0x01)) + pack_floats(100.0, 0.0, 0.0, 0.0)  # SetHOMEParams
+    set_home_params = (
+        b"\xaa\xaa" + bytes((len(payload),)) + payload + bytes(((-sum(payload)) & 0xFF,))
+    )
+    arm = broker._transports[FAKE_PORT]._serial
+    sent_to_arm = []
+    answer = arm.write
+    arm.write = lambda data: sent_to_arm.append(bytes(data)) or answer(data)
+
+    with socket.create_connection(("127.0.0.1", broker.port), timeout=2) as connection:
+        port_name = FAKE_PORT.encode()
+        connection.sendall(bytes((0x01, len(port_name))) + port_name)
+        assert connection.recv(1) == b"\x00"
+        send_frame_bytes(connection, set_home_params)
+        with pytest.raises(DobotCommandNotAllowedError, match="command 30"):
+            receive_frame_bytes(connection, allow_error_reply=True)
+        assert sent_to_arm == []
+        # Still connected: a valid request now succeeds.
+        send_frame_bytes(connection, pack(CommandID.GET_POSE, 0))
+        assert unpack(receive_frame_bytes(connection)).cmd_id == CommandID.GET_POSE
+    assert FAKE_PORT in broker.attached_ports()
+
+
 def test_malformed_request_is_reported_not_dropped(broker):
     import socket
     import struct

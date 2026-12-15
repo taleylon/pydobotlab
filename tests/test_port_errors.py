@@ -10,12 +10,12 @@ import serial
 import pydobotlab.discovery as discovery
 import pydobotlab.transport as transport_module
 from pydobotlab import (
-    CommandID,
     Dobot,
     DobotConnectionError,
     DobotPermissionError,
     DobotPortInUseError,
 )
+from pydobotlab.commands import CommandID
 from pydobotlab.discovery import PortInfo
 from pydobotlab.permissions import PortPermissionProblem, describe_permission_problem
 from pydobotlab.protocol import Frame, pack_floats
