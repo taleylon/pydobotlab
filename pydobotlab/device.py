@@ -22,13 +22,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from queue import Queue
 
-from .alarms import AlarmSet, alarm_error, decode_alarms
+from .alarms import AlarmSet, alarm_error, decode_alarms, is_limit_alarm
 from .commands import CommandID
 from .config import get_config, save_arm_speed
 from .discovery import find_free_port, no_dobot_found_error
 from .errors import (
     DobotConnectionError,
     DobotError,
+    DobotHomingError,
+    DobotProtocolError,
     DobotTimeoutError,
 )
 from .protocol import (
@@ -145,12 +147,22 @@ def parse_io_port(reference: str | int) -> int:
 # Alarms
 # ---------------------------------------------------------------------------
 
-ALARM_REMEDY = (
-    "Clear it with clear_alarm() or the panel's Clear Alarm button, then run the program again."
-)
+
+def alarm_remedy(active: AlarmSet, *, persists: bool = False) -> str:
+    """What to do about the active alarms. ``persists``: the alarm came back after
+    clearing. A limit alarm needs the arm jogged back, not cleared."""
+    messages = get_config()["messages"]
+    at_limit = any(is_limit_alarm(code) for code in active.alarms)
+    if persists:
+        return messages["limit_alarm_persists_remedy" if at_limit else "alarm_persists_remedy"]
+    return messages["limit_alarm_remedy" if at_limit else "alarm_remedy"]
+
 
 # Time for the arm to raise an alarm again if its cause is still present.
 CLEAR_ALARM_SETTLE_SECONDS = 0.2
+
+# A pose change larger than this (mm or degrees) counts as the arm moving while it homes.
+HOME_MOTION_TOLERANCE = 0.5
 
 
 # ---------------------------------------------------------------------------
@@ -361,10 +373,12 @@ class Magician:
         return self._transport is not None and self._transport.is_open
 
     # ------------------------------------------------------------------
-    # Low-level send helpers
+    # Internal send helpers. Not part of the API: programs use the named
+    # functions. Only the commands in pydobotlab.commands can be sent
+    # (protocol.pack refuses the others).
     # ------------------------------------------------------------------
 
-    def send_command(
+    def _send_command(
         self,
         command_id: int,
         params: bytes = b"",
@@ -372,11 +386,7 @@ class Magician:
         write: bool,
         queued: bool = False,
     ) -> Frame:
-        """Send a protocol command and return its decoded response.
-
-        Prefer the named robot methods for normal use. For custom queued
-        writes, use :meth:`queue_command` so :meth:`wait_idle` tracks them.
-        """
+        """Send a protocol command and return its decoded response."""
         if self._transport is None or not self._transport.is_open:
             raise DobotConnectionError(
                 "Dobot is not connected; call connect() or use a `with` block"
@@ -384,31 +394,31 @@ class Magician:
         control = (CTRL_RW if write else 0) | (CTRL_QUEUED if queued else 0)
         return self._transport.send_frame(int(command_id), control, params)
 
-    def write_command(self, command_id: int, params: bytes = b"") -> Frame:
+    def _write_command(self, command_id: int, params: bytes = b"") -> Frame:
         """Write a command immediately, bypassing the firmware queue."""
-        return self.send_command(command_id, params, write=True, queued=False)
+        return self._send_command(command_id, params, write=True, queued=False)
 
-    def queue_command(self, command_id: int, params: bytes = b"") -> int:
+    def _queue_command(self, command_id: int, params: bytes = b"") -> int:
         """Queue a write and track its index for :meth:`wait_idle`."""
-        frame = self.send_command(command_id, params, write=True, queued=True)
+        frame = self._send_command(command_id, params, write=True, queued=True)
         index = unpack_u64(frame.params)
         with self._index_lock:
             if index > self._last_queued_index:
                 self._last_queued_index = index
         return index
 
-    def read_command(self, command_id: int, params: bytes = b"") -> Frame:
+    def _read_command(self, command_id: int, params: bytes = b"") -> Frame:
         """Read a command response without adding to the firmware queue."""
-        return self.send_command(command_id, params, write=False, queued=False)
+        return self._send_command(command_id, params, write=False, queued=False)
 
-    def execute_command(self, command_id: int, params: bytes = b"") -> bool:
+    def _execute_command(self, command_id: int, params: bytes = b"") -> bool:
         """Queue a write and wait until the arm has executed it.
 
         Inside :meth:`batch` the command is only queued. Raises a
         :class:`~pydobotlab.errors.DobotAlarmError` subclass if the arm
         reports an alarm.
         """
-        index = self.queue_command(command_id, params)
+        index = self._queue_command(command_id, params)
         if self._batch_state.depth == 0:
             self.wait_for(index)
         return True
@@ -423,12 +433,12 @@ class Magician:
     def ptp(self, mode: int, x: float, y: float, z: float, r: float) -> bool:
         """Move to ``(x, y, z, r)`` in PTP ``mode`` (0..9) and wait until the move ends."""
         params = bytes((int(mode),)) + pack_floats(x, y, z, r)
-        return self.execute_command(CommandID.SET_PTP_CMD, params)
+        return self._execute_command(CommandID.SET_PTP_CMD, params)
 
     # ---- 3.6.2  Set Slideway State and Version ------------------------
     def set_device_withl(self, enable: bool, version: int = 0) -> bool:
         """Enable/disable the slideway and declare its hardware version (0=V1, 1=V2)."""
-        self.write_command(
+        self._write_command(
             CommandID.GET_SET_DEVICE_WITH_L,
             pack_u8(1 if enable else 0, int(version)),
         )
@@ -437,7 +447,7 @@ class Magician:
     # ---- 3.6.3  Set Speed of Slideway ---------------------------------
     def set_ptpl_params(self, vel: float, accel: float) -> bool:
         """Slideway max velocity / acceleration (each as a percentage 1..100)."""
-        return self.execute_command(
+        return self._execute_command(
             CommandID.GET_SET_PTP_L_PARAMS,
             pack_floats(vel, accel),
         )
@@ -446,7 +456,7 @@ class Magician:
     def set_ptpwithl_cmd(self, mode: int, x: float, y: float, z: float, r: float, l: float) -> bool:
         """PTP move that also drives the slideway to ``l`` (mm)."""
         params = bytes((int(mode),)) + pack_floats(x, y, z, r, l)
-        return self.execute_command(CommandID.SET_PTP_WITH_L_CMD, params)
+        return self._execute_command(CommandID.SET_PTP_WITH_L_CMD, params)
 
     # ---- 3.6.5  Set R-axis Angle --------------------------------------
     def set_r(self, r: float) -> bool:
@@ -463,14 +473,14 @@ class Magician:
         ``vel`` as this arm's speed in the configuration file, which the control
         panel sets when it connects.
         """
-        frame = self.read_command(CommandID.GET_SET_PTP_COMMON_PARAMS)
+        frame = self._read_command(CommandID.GET_SET_PTP_COMMON_PARAMS)
         v, a = unpack_floats(frame.params[:8])
         return (v, a)
 
     @motion_params.setter
     def motion_params(self, value: tuple[float, float]) -> None:
         vel, acc = value
-        self.execute_command(
+        self._execute_command(
             CommandID.GET_SET_PTP_COMMON_PARAMS,
             pack_floats(float(vel), float(acc)),
         )
@@ -483,7 +493,7 @@ class Magician:
 
         DobotLab usage: ``magician.jump_params = 100, 20  # zlimit, height``.
         """
-        frame = self.read_command(CommandID.GET_SET_PTP_JUMP_PARAMS)
+        frame = self._read_command(CommandID.GET_SET_PTP_JUMP_PARAMS)
         # Wire order is (jumpHeight, zLimit); we expose (zlimit, height).
         height, zlimit = unpack_floats(frame.params[:8])
         return (zlimit, height)
@@ -492,7 +502,7 @@ class Magician:
     def jump_params(self, value: tuple[float, float]) -> None:
         zlimit, height = value
         # Wire order is (jumpHeight, zLimit) - flip back.
-        self.execute_command(
+        self._execute_command(
             CommandID.GET_SET_PTP_JUMP_PARAMS,
             pack_floats(float(height), float(zlimit)),
         )
@@ -501,7 +511,7 @@ class Magician:
     def set_multiplexing(self, io, multiplex: int) -> bool:
         """Configure ``io`` (e.g. ``"DO_01"``) as DO/PWM/DI/ADC/PullUp/PullDn."""
         port = parse_io_port(io)
-        return self.execute_command(
+        return self._execute_command(
             CommandID.GET_SET_IO_MULTIPLEXING,
             pack_u8(port, int(multiplex)),
         )
@@ -510,7 +520,7 @@ class Magician:
     def set_pwm(self, io, freq: float, cycle: float) -> bool:
         """Set PWM frequency (Hz, 10..1MHz) and duty cycle (0..100 %) on ``io``."""
         port = parse_io_port(io)
-        return self.execute_command(
+        return self._execute_command(
             CommandID.GET_SET_IO_PWM,
             pack_u8(port) + pack_floats(float(freq), float(cycle)),
         )
@@ -519,7 +529,7 @@ class Magician:
     def set_do(self, io, level: int) -> bool:
         """Drive digital output ``io`` (e.g. ``"DO_01"``) low (0) or high (1)."""
         port = parse_io_port(io)
-        return self.execute_command(
+        return self._execute_command(
             CommandID.GET_SET_IO_DO,
             pack_u8(port, 1 if int(level) else 0),
         )
@@ -528,14 +538,14 @@ class Magician:
     def get_di(self, io) -> int:
         """Read digital input ``io`` - returns 0 (low) or 1 (high)."""
         port = parse_io_port(io)
-        frame = self.read_command(CommandID.GET_IO_DI, pack_u8(port))
+        frame = self._read_command(CommandID.GET_IO_DI, pack_u8(port))
         return int(frame.params[1])
 
     # ---- 3.6.12  Get Analog Signal ------------------------------------
     def get_adc(self, io) -> int:
         """Read analog input ``io`` - returns 0..4095."""
         port = parse_io_port(io)
-        frame = self.read_command(CommandID.GET_IO_ADC, pack_u8(port))
+        frame = self._read_command(CommandID.GET_IO_ADC, pack_u8(port))
         return struct.unpack("<H", frame.params[1:3])[0]
 
     # ---- 3.6.13  Set End Suction Cup ----------------------------------
@@ -544,7 +554,7 @@ class Magician:
 
         ``enable`` arms the pump; ``on`` selects suck (True) vs release (False).
         """
-        return self.execute_command(
+        return self._execute_command(
             CommandID.GET_SET_END_EFFECTOR_SUCTION_CUP,
             pack_u8(1 if enable else 0, 1 if on else 0),
         )
@@ -552,7 +562,7 @@ class Magician:
     # ---- 3.6.14  Set End Gripper --------------------------------------
     def set_endeffector_gripper(self, enable: bool, on: bool) -> bool:
         """Gripper state. ``on=True`` grips; ``on=False`` releases."""
-        return self.execute_command(
+        return self._execute_command(
             CommandID.GET_SET_END_EFFECTOR_GRIPPER,
             pack_u8(1 if enable else 0, 1 if on else 0),
         )
@@ -560,7 +570,7 @@ class Magician:
     # ---- 3.6.15  Set Photoelectric Sensor -----------------------------
     def set_infrared_sensor(self, port: int, enable: bool, version: int = 1) -> bool:
         """Configure an IR / photoelectric sensor on GP1/GP2/GP4/GP5."""
-        return self.execute_command(
+        return self._execute_command(
             CommandID.GET_SET_INFRARED_SENSOR,
             pack_u8(1 if enable else 0, int(port), int(version)),
         )
@@ -568,13 +578,13 @@ class Magician:
     # ---- 3.6.16  Get Value of Photoelectric Sensor --------------------
     def get_infrared_sensor(self, port: int) -> int:
         """0 = nothing detected, 1 = object detected."""
-        frame = self.read_command(CommandID.GET_SET_INFRARED_SENSOR, pack_u8(int(port)))
+        frame = self._read_command(CommandID.GET_SET_INFRARED_SENSOR, pack_u8(int(port)))
         return int(frame.params[0])
 
     # ---- 3.6.17  Set Color Sensor -------------------------------------
     def set_color_sensor(self, port: int, enable: bool, version: int = 0) -> bool:
         """Configure the colour sensor on GP1 through GP6."""
-        return self.execute_command(
+        return self._execute_command(
             CommandID.GET_SET_COLOR_SENSOR,
             pack_u8(1 if enable else 0, int(port), int(version)),
         )
@@ -582,14 +592,14 @@ class Magician:
     # ---- 3.6.18  Get Value of Color Sensor ----------------------------
     def get_color_sensor(self) -> tuple[int, int, int]:
         """Read ``(r, g, b)`` from the most-recently-configured colour sensor."""
-        frame = self.read_command(CommandID.GET_SET_COLOR_SENSOR)
+        frame = self._read_command(CommandID.GET_SET_COLOR_SENSOR)
         return int(frame.params[0]), int(frame.params[1]), int(frame.params[2])
 
     # ---- 3.6.19  Wait N Seconds ---------------------------------------
     def wait(self, second: float) -> bool:
         """Pause the arm for ``second`` seconds."""
         milliseconds = max(0, int(round(float(second) * 1000)))
-        return self.execute_command(CommandID.SET_WAIT_CMD, pack_u32(milliseconds))
+        return self._execute_command(CommandID.SET_WAIT_CMD, pack_u32(milliseconds))
 
     # ---- 3.6.20  Set Home ---------------------------------------------
     def set_home(self) -> bool:
@@ -597,27 +607,75 @@ class Magician:
 
         As in DobotLab, this works also during an alarm: the arm homes, and the
         alarms are cleared when homing ends. Raises if an alarm comes back
-        after clearing, as :meth:`clear_alarm` does.
+        after clearing, as :meth:`clear_alarm` does, and raises
+        :class:`~pydobotlab.errors.DobotHomingError` if the arm stops moving
+        before it reaches home.
         """
-        index = self.queue_command(CommandID.SET_HOME_CMD, pack_u32(0))
+        index = self._queue_command(CommandID.SET_HOME_CMD, pack_u32(0))
         if self._batch_state.depth:
             return True
-        self.wait_for(index, raise_on_alarm=False)
+        self._wait_for_home(index)
         if self.get_alarms():
             self.clear_alarm()
         return True
 
+    def _wait_for_home(self, index: int, *, poll: float = 0.1) -> None:
+        """Wait until the home command at ``index`` has run.
+
+        Homing has failed when the arm stands still for ``home_stall_seconds``
+        before the command has run, for example because something blocks the
+        arm: the arm may then never report the command as done. The queue is
+        stopped and cleared, so the arm takes new commands, and
+        :class:`DobotHomingError` is raised.
+        """
+        stall_seconds = get_config()["motion"]["home_stall_seconds"]
+        still_pose = self.get_pose()
+        still_since = time.monotonic()
+        while self.queued_cmd_current_index() < index:
+            pose = self.get_pose()
+            now = time.monotonic()
+            moved = any(
+                abs(new - old) > HOME_MOTION_TOLERANCE
+                for new, old in zip(
+                    (*pose.as_xyzr(), *pose.as_joints()),
+                    (*still_pose.as_xyzr(), *still_pose.as_joints()),
+                    strict=True,
+                )
+            )
+            if moved:
+                still_pose, still_since = pose, now
+            elif now - still_since >= stall_seconds:
+                self.force_stop_queue()
+                self.clear_queue()
+                self.start_queue()
+                raise DobotHomingError(get_config()["messages"]["home_stopped"])
+            time.sleep(poll)
+
+    def get_home_params(self) -> tuple[float, float, float, float]:
+        """The home position stored in the arm, ``(x, y, z, r)``: where :meth:`set_home`
+        moves the arm. pydobotlab cannot change it.
+
+        Raises :class:`~pydobotlab.errors.DobotProtocolError` if the reply is too short.
+        """
+        frame = self._read_command(CommandID.GET_SET_HOME_PARAMS)
+        if len(frame.params) < 16:
+            raise DobotProtocolError(
+                f"GetHOMEParams answered with {len(frame.params)} parameter bytes, expected 16"
+            )
+        x, y, z, r = unpack_floats(frame.params[:16])
+        return (float(x), float(y), float(z), float(r))
+
     # ---- 3.6.21  Get Current Pose -------------------------------------
     def get_pose(self) -> Pose:
         """Returns ``(x, y, z, r, jointAngle)`` (iterable) or ``Pose`` (attrs)."""
-        frame = self.read_command(CommandID.GET_POSE)
+        frame = self._read_command(CommandID.GET_POSE)
         x, y, z, r, j1, j2, j3, j4 = unpack_floats(frame.params[:32])
         return Pose(x, y, z, r, j1, j2, j3, j4)
 
     # ---- 3.6.22  Get Pose of Slideway ---------------------------------
     def get_posel(self) -> float:
         """Slideway position in millimetres."""
-        frame = self.read_command(CommandID.GET_POSE_L)
+        frame = self._read_command(CommandID.GET_POSE_L)
         return unpack_floats(frame.params[:4])[0]
 
     # ---- 3.6.23  Clear Alarm ------------------------------------------
@@ -628,14 +686,14 @@ class Magician:
         against its limit), the arm raises the alarm again at once; the
         alarm stays active and its exception is raised.
         """
-        self.write_command(CommandID.CLEAR_ALL_ALARMS_STATE)
+        self._write_command(CommandID.CLEAR_ALL_ALARMS_STATE)
         time.sleep(CLEAR_ALARM_SETTLE_SECONDS)
         active = self.get_alarms()
         if active:
             raise alarm_error(
                 active,
                 "The alarm is still active after clear_alarm()",
-                "Remove its cause first, then clear it again.",
+                alarm_remedy(active, persists=True),
             )
         return True
 
@@ -643,9 +701,9 @@ class Magician:
     def get_arm_speed_ratio(self, mode: int) -> float:
         """Speed-rate percent for ``mode`` (0 = jog, 1 = PTP)."""
         if int(mode) == 0:
-            frame = self.read_command(CommandID.GET_SET_JOG_COMMON_PARAMS)
+            frame = self._read_command(CommandID.GET_SET_JOG_COMMON_PARAMS)
         else:
-            frame = self.read_command(CommandID.GET_SET_PTP_COMMON_PARAMS)
+            frame = self._read_command(CommandID.GET_SET_PTP_COMMON_PARAMS)
         # Both endpoints return (vel_ratio, acc_ratio); we surface the velocity.
         v, _ = unpack_floats(frame.params[:8])
         return float(v)
@@ -656,21 +714,21 @@ class Magician:
         DobotLab's panel sends this whenever the speed slider moves, so
         jog buttons honour the same speed setting that PTP commands do.
         """
-        return self.queue_command(
+        return self._queue_command(
             CommandID.GET_SET_JOG_COMMON_PARAMS,
             pack_floats(float(vel_ratio), float(acc_ratio)),
         )
 
     def get_jog_common_params(self) -> tuple[float, float]:
         """Read back the current JOG (vel_ratio, acc_ratio)."""
-        frame = self.read_command(CommandID.GET_SET_JOG_COMMON_PARAMS)
+        frame = self._read_command(CommandID.GET_SET_JOG_COMMON_PARAMS)
         v, a = unpack_floats(frame.params[:8])
         return (float(v), float(a))
 
     # ---- 3.6.25  Set Lost-step Threshold ------------------------------
     def set_lost_step_params(self, value: float) -> bool:
         """Lost-step alarm threshold; firing it raises a LOST_STEP_* alarm."""
-        self.write_command(
+        self._write_command(
             CommandID.GET_SET_LOST_STEP_PARAMS,
             pack_floats(float(value)),
         )
@@ -679,7 +737,7 @@ class Magician:
     # ---- 3.6.26  Perform Lost-step Detection --------------------------
     def set_lost_step_cmd(self) -> bool:
         """Run a lost-step detection pass."""
-        return self.execute_command(CommandID.SET_LOST_STEP_CMD, b"")
+        return self._execute_command(CommandID.SET_LOST_STEP_CMD, b"")
 
     # ---- 3.6.27  Check Lost-step Results ------------------------------
     def get_lost_step_result(self) -> list[str]:
@@ -700,7 +758,7 @@ class Magician:
         params = pack_u8(int(index), 1 if enable else 0) + struct.pack(
             "<i", int(round(float(speed)))
         )
-        return self.execute_command(CommandID.SET_E_MOTOR, params)
+        return self._execute_command(CommandID.SET_E_MOTOR, params)
 
     # Sane-name alias for the official typo.
     set_conveyor = set_converyor
@@ -714,9 +772,47 @@ class Magician:
     # ---- Additional end-effector command -----------------------------
     def set_endeffector_laser(self, enable: bool, on: bool) -> bool:
         """Enable the laser driver and set its output, like the other end effectors."""
-        return self.execute_command(
+        return self._execute_command(
             CommandID.GET_SET_END_EFFECTOR_LASER, pack_u8(int(enable), int(on))
         )
+
+    # ---- End-effector reads ------------------------------------------
+    def get_endeffector_suctioncup(self) -> tuple[bool, bool]:
+        """The suction cup state the arm reports, ``(enable, on)``, as set with
+        :meth:`set_endeffector_suctioncup` or the control panel."""
+        return self._read_end_effector_state(CommandID.GET_SET_END_EFFECTOR_SUCTION_CUP)
+
+    def get_endeffector_gripper(self) -> tuple[bool, bool]:
+        """The gripper state the arm reports, ``(enable, on)``."""
+        return self._read_end_effector_state(CommandID.GET_SET_END_EFFECTOR_GRIPPER)
+
+    def get_endeffector_laser(self) -> tuple[bool, bool]:
+        """The laser state the arm reports, ``(enable, on)``."""
+        return self._read_end_effector_state(CommandID.GET_SET_END_EFFECTOR_LASER)
+
+    def get_endeffector_params(self) -> tuple[float, float, float]:
+        """The end-effector offsets stored in the arm, ``(x_bias, y_bias, z_bias)`` in mm.
+        pydobotlab cannot change them.
+
+        Raises :class:`~pydobotlab.errors.DobotProtocolError` if the reply is too short.
+        """
+        frame = self._read_command(CommandID.GET_SET_END_EFFECTOR_PARAMS)
+        if len(frame.params) < 12:
+            raise DobotProtocolError(
+                f"GetEndEffectorParams answered with {len(frame.params)} parameter bytes, "
+                "expected 12"
+            )
+        x_bias, y_bias, z_bias = unpack_floats(frame.params[:12])
+        return (float(x_bias), float(y_bias), float(z_bias))
+
+    def _read_end_effector_state(self, command_id: CommandID) -> tuple[bool, bool]:
+        """Read ``(enable, on)`` of the suction cup, gripper, or laser."""
+        frame = self._read_command(command_id)
+        if len(frame.params) < 2:
+            raise DobotProtocolError(
+                f"{command_id.name} answered with {len(frame.params)} parameter bytes, expected 2"
+            )
+        return bool(frame.params[0]), bool(frame.params[1])
 
     # ---- Continuous Path (CP) ----------------------------------------
     # CP is in the firmware protocol (cmd IDs 90/91) but DobotLab's
@@ -756,7 +852,7 @@ class Magician:
             via the alarms register; almost no one uses this. Default
             False.
         """
-        return self.queue_command(
+        return self._queue_command(
             CommandID.GET_SET_CP_PARAMS,
             pack_floats(float(plan_acc), float(junction_vel), float(acc))
             + pack_u8(1 if real_time_track else 0),
@@ -801,22 +897,45 @@ class Magician:
         to tune corner smoothness. If you don't, the firmware uses a
         conservative default and your corners will look rounded.
         """
-        return self.queue_command(
+        return self._queue_command(
             CommandID.SET_CP_CMD,
             pack_u8(int(mode)) + pack_floats(float(x), float(y), float(z), float(velocity)),
+        )
+
+    def cp_laser(
+        self,
+        x: float,
+        y: float,
+        z: float,
+        *,
+        power: float,
+        mode: int = 1,
+    ) -> int:
+        """Queue one continuous-path segment for laser engraving.
+
+        The same as :meth:`cp`, with the laser power (0 to 100) in place of the velocity.
+
+        Returns the queued-command index. Raises ``ValueError`` if ``power`` is
+        outside 0 to 100.
+        """
+        if not 0.0 <= float(power) <= 100.0:
+            raise ValueError(f"power must be from 0 to 100, got {power}")
+        return self._queue_command(
+            CommandID.SET_CP_LE_CMD,
+            pack_u8(int(mode)) + pack_floats(float(x), float(y), float(z), float(power)),
         )
 
     # ---- Alarms (richer than the official just-a-list view) ----------
     def get_alarms(self) -> AlarmSet:
         """Read and decode the firmware's 16-byte alarm bitmask."""
-        frame = self.read_command(CommandID.GET_ALARMS_STATE)
+        frame = self._read_command(CommandID.GET_ALARMS_STATE)
         return decode_alarms(frame.params)
 
     def ensure_no_alarms(self) -> None:
         """Raise the exception for the active alarms, if any."""
         active = self.get_alarms()
         if active:
-            raise alarm_error(active, "The arm reported an alarm", ALARM_REMEDY)
+            raise alarm_error(active, "The arm reported an alarm", alarm_remedy(active))
 
     # ---- Convenience: blocking move_to() that waits for queue ---------
     def move_to(
@@ -838,13 +957,13 @@ class Magician:
         raised. To retry, call :meth:`clear_alarm` first.
         """
         params = bytes((int(mode),)) + pack_floats(x, y, z, r)
-        index = self.queue_command(CommandID.SET_PTP_CMD, params)
+        index = self._queue_command(CommandID.SET_PTP_CMD, params)
         if wait:
             self.wait_for(index, timeout=timeout, raise_on_alarm=raise_on_alarm)
         return index
 
     # ---- JOG (live, non-trajectory motion) ----------------------------
-    def jog(self, cmd, mode=JogMode.COORDINATE) -> Frame:
+    def jog(self, cmd, mode=JogMode.COORDINATE) -> None:
         """Start (or stop) a JOG using an IMMEDIATE frame.
 
         Sent immediate (not queued) so the IDLE-on-release reaches the
@@ -853,7 +972,7 @@ class Magician:
         is paused, the IDLE sits unexecuted and the arm keeps moving
         forever. Immediate frames bypass the queue entirely.
         """
-        return self.write_command(CommandID.SET_JOG_CMD, pack_u8(int(mode), int(cmd)))
+        self._write_command(CommandID.SET_JOG_CMD, pack_u8(int(mode), int(cmd)))
 
     def jog_stop(self) -> None:
         """Stop any active JOG. Retries once on transport error because a
@@ -867,25 +986,25 @@ class Magician:
 
     # ---- Queue control ------------------------------------------------
     def start_queue(self) -> None:
-        self.write_command(CommandID.SET_QUEUED_CMD_START_EXEC)
+        self._write_command(CommandID.SET_QUEUED_CMD_START_EXEC)
 
     def stop_queue(self) -> None:
-        self.write_command(CommandID.SET_QUEUED_CMD_STOP_EXEC)
+        self._write_command(CommandID.SET_QUEUED_CMD_STOP_EXEC)
 
     def force_stop_queue(self) -> None:
-        self.write_command(CommandID.SET_QUEUED_CMD_FORCE_STOP_EXEC)
+        self._write_command(CommandID.SET_QUEUED_CMD_FORCE_STOP_EXEC)
 
     def clear_queue(self) -> None:
-        self.write_command(CommandID.SET_QUEUED_CMD_CLEAR)
+        self._write_command(CommandID.SET_QUEUED_CMD_CLEAR)
         with self._index_lock:
             self._last_queued_index = 0
 
     def queued_cmd_current_index(self) -> int:
-        frame = self.read_command(CommandID.GET_QUEUED_CMD_CURRENT_INDEX)
+        frame = self._read_command(CommandID.GET_QUEUED_CMD_CURRENT_INDEX)
         return unpack_u64(frame.params)
 
     def queued_cmd_left_space(self) -> int:
-        frame = self.read_command(CommandID.GET_QUEUED_CMD_LEFT_SPACE)
+        frame = self._read_command(CommandID.GET_QUEUED_CMD_LEFT_SPACE)
         return struct.unpack("<I", frame.params[:4])[0]
 
     def wait_for(
@@ -914,7 +1033,7 @@ class Magician:
                         self.clear_queue()
                     except DobotError:
                         pass  # the alarm is the error to report
-                    raise alarm_error(active, "The arm reported an alarm", ALARM_REMEDY)
+                    raise alarm_error(active, "The arm reported an alarm", alarm_remedy(active))
             if current >= index:
                 return
             if deadline is not None and time.monotonic() >= deadline:
@@ -1017,21 +1136,29 @@ class Magician:
 
     # ---- Misc helpers -------------------------------------------------
     def get_device_serial_number(self) -> str:
-        frame = self.read_command(CommandID.GET_DEVICE_SN)
+        frame = self._read_command(CommandID.GET_DEVICE_SN)
         return frame.params.rstrip(b"\x00").decode("ascii", errors="replace")
 
     def get_device_name(self) -> str:
-        frame = self.read_command(CommandID.GET_SET_DEVICE_NAME)
+        frame = self._read_command(CommandID.GET_SET_DEVICE_NAME)
         return frame.params.rstrip(b"\x00").decode("ascii", errors="replace")
 
-    def set_device_name(self, name: str) -> None:
-        payload = name.encode("ascii") + b"\x00"
-        self.write_command(CommandID.GET_SET_DEVICE_NAME, payload)
-
     def get_device_version(self) -> tuple[int, int, int]:
-        frame = self.read_command(CommandID.GET_DEVICE_VERSION)
+        frame = self._read_command(CommandID.GET_DEVICE_VERSION)
         major, minor, revision = frame.params[0], frame.params[1], frame.params[2]
         return major, minor, revision
+
+    def get_device_time(self) -> int:
+        """The arm's system tick counter (``gSystick``), which counts from when the arm started.
+
+        Raises :class:`~pydobotlab.errors.DobotProtocolError` if the reply has no counter.
+        """
+        frame = self._read_command(CommandID.GET_DEVICE_TIME)
+        if len(frame.params) < 4:
+            raise DobotProtocolError(
+                f"GetDeviceTime answered with {len(frame.params)} parameter bytes, expected 4"
+            )
+        return struct.unpack("<I", frame.params[:4])[0]
 
     # ==================================================================
     # Backwards-compat aliases (older names this library used pre-3.6.x
