@@ -39,8 +39,26 @@ class DobotProtocolError(DobotError):
     """A malformed or unexpected packet was received from the arm."""
 
 
+class DobotCommandNotAllowedError(DobotError):
+    """A command that no pydobotlab function sends was refused before it reached the arm.
+
+    Only the commands of the library's functions are sent, so a program cannot
+    change settings that have no function, such as the home position or the
+    calibration.
+    """
+
+
 class DobotTimeoutError(DobotError):
     """A command did not receive a response within the configured timeout."""
+
+
+class DobotHomingError(DobotError):
+    """Homing stopped before the arm reached its home position.
+
+    Raised by ``set_home()`` when the arm stops moving before homing ends, for
+    example because something blocks it. The arm's queue is cleared, so the
+    arm takes new commands.
+    """
 
 
 class DobotAlarmError(DobotError):
