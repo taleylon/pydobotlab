@@ -190,12 +190,12 @@ def test_panel_connects_and_updates_simulated_arm(application, monkeypatch):
         assert panel._bot.get_arm_speed_ratio(0) == 35
         panel.apply_jump_params(90, 30)
         assert panel._bot.jump_params == (90, 30)
-        from pydobotlab import CommandID
+        from pydobotlab.commands import CommandID
 
         sent_frames = []
         monkeypatch.setattr(
             panel._bot,
-            "write_command",
+            "_write_command",
             lambda command_id, params: sent_frames.append((command_id, params)),
         )
         panel.set_laser(True, False)
@@ -213,7 +213,8 @@ def test_panel_sets_the_saved_speed_and_follows_script_changes(application, monk
 
     import pydobotlab.panel.panel as panel_module
     import pydobotlab.simulator as simulator
-    from pydobotlab import CommandID, Dobot
+    from pydobotlab import Dobot
+    from pydobotlab.commands import CommandID
     from pydobotlab.config import saved_arm_speed
     from pydobotlab.protocol import pack_floats
 
@@ -227,7 +228,7 @@ def test_panel_sets_the_saved_speed_and_follows_script_changes(application, monk
     with Dobot("/dev/sim0", via_broker=False, verbose=False) as script:
         script.motion_params = (30, 30)  # saved for this arm
         # Changed without saving, as another program would.
-        script.write_command(CommandID.GET_SET_PTP_COMMON_PARAMS, pack_floats(80, 80))
+        script._write_command(CommandID.GET_SET_PTP_COMMON_PARAMS, pack_floats(80, 80))
     panel = None
     try:
         panel = panel_module.ControlPanel("/dev/sim0")
@@ -558,6 +559,22 @@ def test_hub_runs_one_scan_at_a_time(application, monkeypatch):
         hub.close()
 
 
+def test_panel_shows_the_firmware_version(application, simulated_arm, monkeypatch):
+    from pydobotlab.panel.panel import ControlPanel
+
+    panel = ControlPanel("/dev/sim0")
+    try:
+        assert panel._firmware_label.text() == "firmware v1.9.0"  # the simulator's version
+        panel.statusBar().showMessage("a status message")
+        assert panel._firmware_label.isVisibleTo(panel)  # stays while messages show
+
+        monkeypatch.setattr(panel._bot, "get_device_version", no_answer)
+        panel.show_firmware_version()
+        assert panel._firmware_label.text() == "firmware: unknown"
+    finally:
+        panel.close()
+
+
 NOT_RESPONDING = (
     "The arm is not responding. Check that it is turned on and its USB cable is connected, "
     "then press Reconnect."
@@ -842,6 +859,161 @@ def test_home_never_shows_an_alarm_pop_up(application, simulated_arm, monkeypatc
         panel.close()
 
 
+def use_config(monkeypatch, tmp_path, section, **values):
+    """Use a configuration file with these settings. The panel reads the file again
+    when it connects, so ``set_config()`` alone does not reach it."""
+    from pydobotlab.config import CONFIG_ENVIRONMENT_VARIABLE, set_config
+
+    path = tmp_path / "test_config.toml"
+    lines = [f"[{section}]", *(f"{key} = {value}" for key, value in values.items())]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    monkeypatch.setenv(CONFIG_ENVIRONMENT_VARIABLE, str(path))
+    set_config(None)
+
+
+def process_events_until(application, condition, seconds=5.0):
+    import time
+
+    deadline = time.monotonic() + seconds
+    while not condition() and time.monotonic() < deadline:
+        application.processEvents()
+        time.sleep(0.02)
+    assert condition()
+
+
+def test_home_that_stops_before_home_shows_a_pop_up_and_enables_the_controls(
+    application, simulated_arm, monkeypatch, tmp_path
+):
+    import pydobotlab.panel.panel as panel_module
+
+    warnings = []
+    monkeypatch.setattr(
+        panel_module.QMessageBox, "warning", lambda *args: warnings.append(args[1:])
+    )
+    use_config(monkeypatch, tmp_path, "motion", home_stall_seconds=0.5)
+    panel = panel_module.ControlPanel("/dev/sim0")
+    try:
+        panel._bot.move_to(250, 50, 30)
+        simulated_arm._queue_running = False  # homing neither moves nor ends
+        panel.start_homing()
+        wait_for_homing(application, panel)
+
+        home_text = panel_module.HOME_TEXT
+        assert warnings == [(home_text["stopped_title"], home_text["stopped"])]
+        assert panel.statusBar().currentMessage() == home_text["status"]
+        assert panel._home_button.isEnabled()
+        assert all(pad.isEnabled() for pad in jog_pads(panel))
+
+        panel.start_homing()  # the obstacle is gone; the student presses Home again
+        wait_for_homing(application, panel)
+        assert len(warnings) == 1
+        assert panel.statusBar().currentMessage() == "home complete"
+        assert rounded_position(panel._bot) == (200, 0, 50)
+    finally:
+        panel.close()
+
+
+STRETCHED_OUT = 0x48  # LIMIT_POS_PARALLELOGRAM
+STRETCHED_OUT_TEXT = (
+    "The arm is stretched out to its limit. Jog it back toward the base (X- or J3+)."
+)
+
+
+def test_clear_alarm_at_a_limit_says_to_jog_the_arm_back(application, simulated_arm, monkeypatch):
+    import pydobotlab.panel.panel as panel_module
+    from pydobotlab.alarms import decode_alarms, encode_alarms
+
+    shown = []
+    for kind in ("information", "warning"):
+        monkeypatch.setattr(
+            panel_module.QMessageBox, kind, lambda *args, kind=kind: shown.append((kind, *args[1:]))
+        )
+    panel = panel_module.ControlPanel("/dev/sim0")
+    try:
+        lasting = decode_alarms(encode_alarms([STRETCHED_OUT]))
+        monkeypatch.setattr(panel._bot, "get_alarms", lambda: lasting)
+        panel.clear_alarms()
+
+        clear_text = panel_module.CLEAR_ALARM_TEXT
+        assert shown == [
+            (
+                "information",
+                clear_text["at_limit_title"],
+                f"{clear_text['at_limit']}\n\n{STRETCHED_OUT_TEXT}",
+            )
+        ]
+    finally:
+        panel.close()
+
+
+# -- the arm starting up ----------------------------------------------------------------
+
+
+def test_controls_stay_disabled_while_the_arm_starts(
+    application, simulated_arm, monkeypatch, tmp_path
+):
+    from pydobotlab.panel.panel import CONNECTION_TEXT, ControlPanel
+
+    use_config(monkeypatch, tmp_path, "panel", boot_seconds=1.5)
+    simulated_arm.restart()  # the arm was just switched on
+    panel = ControlPanel("/dev/sim0")
+    try:
+        assert not panel._home_button.isEnabled()
+        assert not any(pad.isEnabled() for pad in jog_pads(panel))
+        assert not panel._cartesian_readout.isEnabled()
+        starting = CONNECTION_TEXT["starting"].split("{")[0]
+        assert panel.statusBar().currentMessage().startswith(starting)
+        panel.start_homing()
+        assert panel._home_worker is None  # Home is refused while the arm starts
+
+        process_events_until(application, panel._home_button.isEnabled)
+        assert all(pad.isEnabled() for pad in jog_pads(panel))
+        assert panel._cartesian_readout.isEnabled()
+        assert panel.statusBar().currentMessage() == CONNECTION_TEXT["ready"]
+    finally:
+        panel.close()
+
+
+def test_controls_are_disabled_again_after_the_arm_restarts(
+    application, simulated_arm, monkeypatch, tmp_path
+):
+    from pydobotlab.panel.panel import ControlPanel
+
+    use_config(monkeypatch, tmp_path, "panel", boot_seconds=1.0)
+    panel = ControlPanel("/dev/sim0")
+    try:
+        assert panel._home_button.isEnabled()
+        simulated_arm.restart()  # reset key, or a reset by the connection
+        panel.check_connection()  # the watchdog
+        assert not panel._home_button.isEnabled()
+        process_events_until(application, panel._home_button.isEnabled)
+    finally:
+        panel.close()
+
+
+def test_an_arm_that_does_not_report_its_clock_is_not_locked(
+    application, simulated_arm, monkeypatch
+):
+    from pydobotlab import DobotTimeoutError, Magician
+    from pydobotlab.panel.panel import ControlPanel
+
+    asked = []
+
+    def no_clock(self):
+        asked.append(self.port)
+        raise DobotTimeoutError("no reply")
+
+    monkeypatch.setattr(Magician, "get_device_time", no_clock)
+    simulated_arm.restart()
+    panel = ControlPanel("/dev/sim0")
+    try:
+        panel.check_connection()
+        assert panel._home_button.isEnabled()
+        assert asked == ["/dev/sim0"]  # asked once only
+    finally:
+        panel.close()
+
+
 # -- typing a target into the pose readout ----------------------------------------------
 
 
@@ -1002,3 +1174,44 @@ def test_arms_are_named_by_number_and_ports_shown_in_developer_mode(
         if panel is not None:
             panel.close()
         hub.close()
+
+
+@pytest.fixture
+def hub(application, monkeypatch):
+    """A hub whose own scans find nothing; tests pass it the scan results."""
+    from pydobotlab import Discovery
+    from pydobotlab.panel.hub import HubWindow
+
+    monkeypatch.setattr(Discovery, "discover_with_diagnostics", staticmethod(lambda: ([], [])))
+    window = HubWindow()
+    window._worker.wait()
+    yield window
+    window.close()
+
+
+def test_an_arm_keeps_its_number_on_a_new_port(hub):
+    from pydobotlab import DiscoveredDobot
+
+    hub.show_discovery_results(
+        [DiscoveredDobot("/dev/ttyACM0", "DT1"), DiscoveredDobot("/dev/ttyUSB0", "DT2")]
+    )
+    # The first arm restarted. Linux gave it a new port while the old one was still open.
+    hub.show_discovery_results(
+        [DiscoveredDobot("/dev/ttyACM1", "DT1"), DiscoveredDobot("/dev/ttyUSB0", "DT2")]
+    )
+    assert hub.device_name("/dev/ttyACM1") == "Dobot Magician 1"
+    assert hub.device_name("/dev/ttyUSB0") == "Dobot Magician 2"
+
+
+def test_arms_without_a_distinct_serial_number_are_known_by_port(hub):
+    from pydobotlab import DiscoveredDobot
+
+    hub.show_discovery_results(
+        [
+            DiscoveredDobot("/dev/ttyACM0", "DT1"),
+            DiscoveredDobot("/dev/ttyACM1", "DT1"),
+            DiscoveredDobot("/dev/ttyUSB0", ""),
+        ]
+    )
+    names = {hub.device_name(port) for port in ("/dev/ttyACM0", "/dev/ttyACM1", "/dev/ttyUSB0")}
+    assert names == {"Dobot Magician 1", "Dobot Magician 2", "Dobot Magician 3"}

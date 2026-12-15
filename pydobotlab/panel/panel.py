@@ -9,6 +9,8 @@ main thread through :class:`Signal`, ensuring safe label updates.
 
 from __future__ import annotations
 
+import math
+import time
 import traceback
 
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal, Slot
@@ -28,14 +30,17 @@ from PySide6.QtWidgets import (
 )
 
 from pydobotlab import (
-    CommandID,
     Dobot,
     DobotAlarmError,
     DobotConnectionError,
+    DobotError,
+    DobotHomingError,
     DobotTimeoutError,
     Pose,
     PTPMode,
 )
+from pydobotlab.alarms import is_limit_alarm
+from pydobotlab.commands import CommandID
 from pydobotlab.config import get_config, save_arm_speed, saved_arm_speed
 from pydobotlab.protocol import JOGCmd, JogMode, pack_floats, pack_u8
 
@@ -45,6 +50,13 @@ from .widgets import AlarmBanner, CoordReadout, JogPad, JumpParamsCard, version_
 
 POSE_ENTRY_TEXT = PANEL_CONFIG["pose_entry"]
 CONNECTION_TEXT = PANEL_CONFIG["connection"]
+FIRMWARE_TEXT = PANEL_CONFIG["firmware"]
+HOME_TEXT = PANEL_CONFIG["home"]
+CLEAR_ALARM_TEXT = PANEL_CONFIG["clear_alarm"]
+
+# get_device_time() counts milliseconds (gSystick, assumed 1 ms per tick).
+DEVICE_TIME_TICKS_PER_SECOND = 1000
+BOOT_CHECK_INTERVAL_MS = 500  # countdown refresh while the arm starts up
 
 
 def slider_percent(speed_ratio: float) -> int:
@@ -134,7 +146,7 @@ class HomeWorker(QThread):
     during an alarm. An alarm that comes back after homing is not an error
     here: the banner shows it."""
 
-    done = Signal(bool, str)  # (ok, error message)
+    done = Signal(bool, bool, str)  # (ok, stopped before reaching home, error message)
 
     def __init__(self, bot: Dobot, parent=None) -> None:
         super().__init__(parent)
@@ -145,10 +157,13 @@ class HomeWorker(QThread):
             self._bot.set_home()
         except DobotAlarmError:
             pass
-        except Exception as error:
-            self.done.emit(False, f"{error}\n{traceback.format_exc()}")
+        except DobotHomingError as error:
+            self.done.emit(False, True, str(error))
             return
-        self.done.emit(True, "")
+        except Exception as error:
+            self.done.emit(False, False, f"{error}\n{traceback.format_exc()}")
+            return
+        self.done.emit(True, False, "")
 
 
 class MoveWorker(QThread):
@@ -209,6 +224,13 @@ class ControlPanel(QMainWindow):
         self._failed_checks: int = 0  # checks in a row the arm did not answer
         self._serial_number: str = ""  # key of the arm's saved speed
         self._jogging: bool = False  # a jog was sent and not yet stopped
+        # The arm is starting up (power-on or reset): controlled as while homing.
+        self._booting: bool = False
+        self._boot_ends_at: float = 0.0  # time.monotonic() when the start-up ends
+        self._reads_device_time: bool = True  # False once the firmware did not answer it
+        self._boot_timer = QTimer(self)
+        self._boot_timer.setInterval(BOOT_CHECK_INTERVAL_MS)
+        self._boot_timer.timeout.connect(self.update_boot)
 
         self.build_ui()
         self.connect_signals()
@@ -345,6 +367,9 @@ class ControlPanel(QMainWindow):
         root.addWidget(self._effector)
 
         self.setStatusBar(QStatusBar())
+        self._firmware_label = QLabel(FIRMWARE_TEXT["unknown"])
+        self._firmware_label.setObjectName("version")
+        self.statusBar().addPermanentWidget(self._firmware_label)
         self._version_label = version_label()
         self.statusBar().addPermanentWidget(self._version_label)
 
@@ -505,17 +530,21 @@ class ControlPanel(QMainWindow):
         running script's next move without waiting for it."""
         ratios = pack_floats(float(speed_percent), float(speed_percent))
         try:
-            self._bot.write_command(CommandID.GET_SET_PTP_COMMON_PARAMS, ratios)
-            self._bot.write_command(CommandID.GET_SET_JOG_COMMON_PARAMS, ratios)
+            self._bot._write_command(CommandID.GET_SET_PTP_COMMON_PARAMS, ratios)
+            self._bot._write_command(CommandID.GET_SET_JOG_COMMON_PARAMS, ratios)
         except Exception as error:
             self.statusBar().showMessage(f"speed: {error}", 3000)
 
     @Slot()
     def start_homing(self) -> None:
-        """Home the arm, also from an alarm. The controls stay disabled until homing ends."""
+        """Home the arm, also from an alarm. The controls stay disabled until homing
+        ends. Refused while the arm starts up."""
         if self._home_worker is not None and self._home_worker.isRunning():
             return
         if not self.arm_responds():
+            return
+        self.check_boot()
+        if self._booting:
             return
         self.set_controls_enabled(False)
         self.statusBar().showMessage("homing...")
@@ -523,12 +552,20 @@ class ControlPanel(QMainWindow):
         self._home_worker.done.connect(self.finish_homing)
         self._home_worker.start()
 
-    @Slot(bool, str)
-    def finish_homing(self, ok: bool, error: str) -> None:
+    @Slot(bool, bool, str)
+    def finish_homing(self, ok: bool, stopped: bool, error: str) -> None:
         """Report the end of homing. An alarm is never a pop-up here: one still
-        active after homing is in the banner and the status bar."""
+        active after homing is in the banner and the status bar. Homing that
+        stopped before the arm reached home is a pop-up."""
         self._home_worker = None
-        self.set_controls_enabled(self._connected)
+        self.refresh_controls()
+        if stopped:
+            self.statusBar().showMessage(HOME_TEXT["status"], 5000)
+            message = (
+                f"{HOME_TEXT['stopped']}\n\n{error}" if self._developer else HOME_TEXT["stopped"]
+            )
+            QMessageBox.warning(self, HOME_TEXT["stopped_title"], message)
+            return
         if not ok:
             if not self.arm_responds():
                 return
@@ -567,7 +604,7 @@ class ControlPanel(QMainWindow):
     def finish_move(self, ok: bool, refused: bool, error: str) -> None:
         """Report the end of a typed move. An alarm is shown in the banner, not in a pop-up."""
         self._move_worker = None
-        self.set_pose_entry_enabled(self._connected and self._home_worker is None)
+        self.set_pose_entry_enabled(self.controls_allowed())
         if ok:
             self.statusBar().showMessage(POSE_ENTRY_TEXT["done"], 3000)
         elif refused:
@@ -596,7 +633,14 @@ class ControlPanel(QMainWindow):
         except DobotAlarmError as error:
             codes = [int(alarm) for alarm in self._bot.get_alarms()]
             message = str(error) if self._developer else "\n".join(alarm_lines(codes))
-            QMessageBox.warning(self, "Alarm persists", message)
+            if any(is_limit_alarm(code) for code in codes):
+                QMessageBox.information(
+                    self,
+                    CLEAR_ALARM_TEXT["at_limit_title"],
+                    f"{CLEAR_ALARM_TEXT['at_limit']}\n\n{message}",
+                )
+            else:
+                QMessageBox.warning(self, "Alarm persists", message)
             self.statusBar().showMessage("alarm persists - see warning", 4000)
             return
         except Exception as error:
@@ -642,8 +686,9 @@ class ControlPanel(QMainWindow):
 
     @Slot()
     def check_connection(self) -> None:
-        """Watchdog: check that the arm still answers."""
-        self.arm_responds()
+        """Watchdog: check that the arm still answers, and whether it has just started."""
+        if self.arm_responds():
+            self.check_boot()
 
     def arm_responds(self) -> bool:
         """Whether the arm answers ``get_device_version()``, a read that no arm
@@ -683,8 +728,10 @@ class ControlPanel(QMainWindow):
             self._status_label.setStyleSheet("color:#7ce070; font-weight:600;")
             self._reconnect_button.setVisible(False)
             self.statusBar().showMessage(f"Connected to {self._label}", 3000)
+            self.show_firmware_version()
             self.apply_saved_speed()
             self.start_streaming()
+            self.check_boot()
         else:
             self._status_label.setText("● Disconnected")
             self._status_label.setStyleSheet("color:#ff6b6b; font-weight:600;")
@@ -695,8 +742,75 @@ class ControlPanel(QMainWindow):
                 self._bot.stop_pose_stream()
             except Exception:
                 pass
-        homing = self._home_worker is not None
-        self.set_controls_enabled(connected and not homing)
+        self.refresh_controls()
+
+    # ---- Start-up of the arm ------------------------------------------------
+
+    def arm_uptime(self) -> float | None:
+        """Seconds since the arm started, or ``None`` if it cannot be read. An arm
+        whose firmware does not answer the read is not asked again."""
+        if not self._reads_device_time:
+            return None
+        try:
+            ticks = self._bot.get_device_time()
+        except DobotConnectionError:
+            return None
+        except DobotError:  # not answered, or answered without the counter
+            self._reads_device_time = False
+            return None
+        return ticks / DEVICE_TIME_TICKS_PER_SECOND
+
+    def check_boot(self) -> None:
+        """Disable the controls while the arm starts up (LED yellow), as while it
+        homes. The arm's clock says how long ago it started, also after a reset."""
+        uptime = self.arm_uptime()
+        if uptime is None:
+            return
+        remaining = get_config()["panel"]["boot_seconds"] - uptime
+        if remaining <= 0:
+            return
+        self._boot_ends_at = time.monotonic() + remaining
+        if not self._booting:
+            self._booting = True
+            self.refresh_controls()
+            self._boot_timer.start()
+        self.show_boot_countdown()
+
+    @Slot()
+    def update_boot(self) -> None:
+        """Count down the start-up; enable the controls when it ends."""
+        if time.monotonic() < self._boot_ends_at:
+            self.show_boot_countdown()
+            return
+        self._boot_timer.stop()
+        self._booting = False
+        self.refresh_controls()
+        if self._connected:
+            self.statusBar().showMessage(CONNECTION_TEXT["ready"], 3000)
+
+    def show_boot_countdown(self) -> None:
+        if not self._connected:
+            return  # the status bar says what to check
+        seconds = max(1, math.ceil(self._boot_ends_at - time.monotonic()))
+        self.statusBar().showMessage(CONNECTION_TEXT["starting"].format(seconds=seconds))
+
+    def controls_allowed(self) -> bool:
+        """The arm answers, and it neither homes nor starts up."""
+        return self._connected and self._home_worker is None and not self._booting
+
+    def refresh_controls(self) -> None:
+        self.set_controls_enabled(self.controls_allowed())
+
+    def show_firmware_version(self) -> None:
+        """Show the arm's firmware version in the status bar."""
+        try:
+            major, minor, revision = self._bot.get_device_version()
+        except (DobotConnectionError, DobotTimeoutError):
+            self._firmware_label.setText(FIRMWARE_TEXT["unknown"])
+            return
+        self._firmware_label.setText(
+            FIRMWARE_TEXT["version"].format(major=major, minor=minor, revision=revision)
+        )
 
     def set_controls_enabled(self, enabled: bool) -> None:
         """Enable or disable every control that sends a command to the arm."""
@@ -747,7 +861,7 @@ class ControlPanel(QMainWindow):
             return
         try:
             # Wire order is (jumpHeight, zLimit).
-            self._bot.write_command(
+            self._bot._write_command(
                 CommandID.GET_SET_PTP_JUMP_PARAMS, pack_floats(float(height), float(zlimit))
             )
         except Exception as error:
@@ -764,7 +878,7 @@ class ControlPanel(QMainWindow):
 
     def apply_jog_speed(self, speed_percent: float) -> None:
         try:
-            self._bot.write_command(
+            self._bot._write_command(
                 CommandID.GET_SET_JOG_COMMON_PARAMS,
                 pack_floats(float(speed_percent), float(speed_percent)),
             )
@@ -800,7 +914,7 @@ class ControlPanel(QMainWindow):
         if not self.arm_responds():
             return
         try:
-            self._bot.write_command(command_id, pack_u8(int(enable), int(on)))
+            self._bot._write_command(command_id, pack_u8(int(enable), int(on)))
         except Exception as error:
             self.statusBar().showMessage(f"{label}: {error}", 3000)
 

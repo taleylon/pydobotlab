@@ -2,6 +2,40 @@
 
 All notable changes to pydobotlab. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3] - 2026-12-01
+
+### Security
+
+- pydobotlab sends only the commands of its functions. Any other command raises the new `DobotCommandNotAllowedError` and is not sent to the arm. A program can no longer change settings that have no function, such as the home position, the calibration, auto-levelling, the device name, or the WiFi settings. Before, any command of the protocol could be sent; a program could, for example, move the position that Home goes to. The check is made where every frame is built, so it applies to scripts, the control panel, and the broker. The broker also refuses such commands from other programs, with the new error code `5`.
+
+### Removed
+
+- `Magician.send_command`, `write_command`, `queue_command`, `read_command`, and `execute_command`.
+- `Magician.set_device_name`. `get_device_name` stays.
+- `CommandID` is no longer exported from `pydobotlab`.
+- Documentation: the Protocol Reference section and the Low-level commands page. The Dobot Communication Protocol PDF stays linked.
+
+### Added
+
+- Control panel: each control panel shows the arm's firmware version next to the pydobotlab version, read when the arm connects (`firmware v3.7.0`, or `firmware: unknown` if the arm does not report it).
+- `Magician.get_device_time`: the arm's tick counter, which counts from when the arm started. The simulator answers it too.
+- `Magician.get_home_params`: reads the home position stored in the arm, where `set_home` moves it. The home position still cannot be changed.
+- `Magician.cp_laser`: a continuous-path segment for laser engraving, with the laser power (0 to 100) in place of the velocity.
+- `Magician.get_endeffector_suctioncup`, `get_endeffector_gripper`, and `get_endeffector_laser`: read the state the arm reports, `(enable, on)`, as set by a program or the control panel.
+- `Magician.get_endeffector_params`: reads the end-effector offsets stored in the arm. They still cannot be changed.
+- `DobotHomingError`, raised by `set_home` when the arm stops moving for 5 seconds before it reaches home. The arm's command queue is cleared, so the arm takes new commands.
+- Control panel: while the arm starts up, Home and every other control are disabled, as while it homes, and the status bar counts down until the arm is ready. This applies when the panel connects and after the arm is reset. Before, Home could be pressed while the LED was still yellow, and the arm then shook.
+
+### Changed
+
+- `Magician.jog` returns `None` instead of the arm's reply frame.
+- A limit alarm's error message says to jog the arm back instead of calling `clear_alarm()`. The panel's Clear Alarm button says the same when the alarm comes back. The `LIMIT_POS_PARALLELOGRAM` text says the arm is stretched out and to jog X- or J3+.
+
+### Fixed
+
+- `set_home` and the panel's Home button waited forever when something blocked the arm during homing. They now end with `DobotHomingError` and a message in the panel, and the controls are enabled again.
+- Hub: on Linux, an arm that was reset while its port was open came back on a new port as *Dobot Magician 2*. The hub now recognizes an arm by its serial number, which it does not show, so the arm keeps its number on another port.
+
 ## [0.2.2.1] - 2026-11-04
 
 ### Changed
@@ -197,6 +231,7 @@ All notable changes to pydobotlab. The format follows [Keep a Changelog](https:/
 
 First release: the Python functions of the DobotLab Magician manual over serial, the firmware command queue, alarms, pose streaming, port discovery, the broker, the PySide6 control panel, and the simulator.
 
+[0.3]: https://github.com/taleylon/pydobotlab/compare/v0.2.2.1...v0.3
 [0.2.2.1]: https://github.com/taleylon/pydobotlab/compare/v0.2.2...v0.2.2.1
 [0.2.2]: https://github.com/taleylon/pydobotlab/compare/v0.2.1.1...v0.2.2
 [0.2.1.1]: https://github.com/taleylon/pydobotlab/compare/v0.2.1...v0.2.1.1

@@ -77,7 +77,6 @@ nav:
       - "I/O and sensors": api/io.md
       - "Accessories": api/accessories.md
       - "Pose stream": api/pose-stream.md
-      - "Low-level commands": api/low-level.md
       - "Discovery": api/discovery.md
       - "Broker": api/broker.md
       - "Simulator": api/simulator.md
@@ -87,10 +86,4 @@ nav:
       - "Overview": panel/overview.md
       - "Running the panel": panel/running.md
       - "The DobotBroker (multi-client)": panel/broker.md
-  - "Protocol Reference":
-      - "Frame format": protocol/frame-format.md
-      - "Control byte (rw / isQueued)": protocol/ctrl-byte.md
-      - "Command ID table": protocol/command-ids.md
-      - "Method ↔ command mapping": protocol/method-to-cmd.md
-      - "Alarm bitmask": protocol/alarms.md
   - "Table of contents": SUMMARY.md

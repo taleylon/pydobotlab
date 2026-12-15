@@ -41,11 +41,13 @@ Broker to client, one byte:
 
 ### Frame relay
 
-Both directions: `u16 LEN (big-endian) | DOBOT_FRAME[LEN]`. Each client request produces one reply. The frames are the [wire frames](../protocol/frame-format.md) that `Magician` would otherwise send to the serial port.
+Both directions: `u16 LEN (big-endian) | DOBOT_FRAME[LEN]`. Each client request produces one reply. The frames are the frames that `Magician` would otherwise send to the serial port.
+
+The broker sends a frame to the arm only if it is a command of a pydobotlab function. Any other command is answered with code `5` and is not sent.
 
 ### Errors
 
-If the arm does not answer, the serial link fails, or a request is malformed, the broker replies with `u16 0 | u8 CODE | u8 LEN | message[LEN]` instead of a frame.
+If the arm does not answer, the serial link fails, a request is malformed, or a command is not allowed, the broker replies with `u16 0 | u8 CODE | u8 LEN | message[LEN]` instead of a frame.
 
 | Code | Meaning | Raised by the client as |
 |---|---|---|
@@ -53,6 +55,7 @@ If the arm does not answer, the serial link fails, or a request is malformed, th
 | `2` | Connection failure | `DobotConnectionError` |
 | `3` | Protocol error | `DobotProtocolError` |
 | `4` | Internal error | `DobotConnectionError` |
+| `5` | Command not allowed | `DobotCommandNotAllowedError` |
 
 The connection stays open after an error, except after a malformed byte stream, when the broker closes it.
 

@@ -3,7 +3,7 @@
 This project was created out of necessity as an alternative to the heavy DobotLab software officially provided by Dobot. It is designed specifically for the **Dobot Magician** and provides full coverage of the 28 Python API entries documented in the [official DobotLab Magician manual](https://cdn.release.dobot.cc/dobotlab-doc/dobotlab/coding-manual-en/20260205/Dobot%20Magician/Dobot%20Magician.html).
 It uses the documented function names and arguments for motion, I/O, sensors, end effectors, the slideway, and the conveyor. It runs on Windows and Linux (tested on Ubuntu 24 and 26), and may also run on macOS, although macOS has not yet been tested.
 
-The official DobotLab software, which is implemented with compiled DLLs, is heavy and creates an unfriendly barrier to accessing the robot for educational purposes. This project implements the available commands directly in pure Python using the original protocol ([Dobot Communication Protocol V1.1.5](https://taleylon.github.io/pydobotlab/Dobot-Communication-Protocol-V1.1.5.pdf)). Because the robot connects via USB, the project can run on any operating system that supports Python and can communicate with the robot.
+The official DobotLab software, which is implemented with compiled DLLs, is heavy and creates an unfriendly barrier to accessing the robot for educational purposes. This project implements the available commands directly in pure Python using the original protocol ([Dobot Communication Protocol V1.1.5](https://taleylon.github.io/pydobotlab/Dobot-Communication-Protocol-V1.1.5.pdf)). Only the commands of its functions are sent to the arm. Because the robot connects via USB, the project can run on any operating system that supports Python and can communicate with the robot.
 
 This project uses `pyserial` to communicate with the robot, so no vendor DLL or DobotStudio installation is required. Arm specifications and workspace information are available in the [Dobot Magician V2 User Guide (DobotLab-based) V2.3.1](https://taleylon.github.io/pydobotlab/Dobot-Magician-V2-User-Guide-V2.3.1.pdf).
 
@@ -121,7 +121,7 @@ Start with [pick and place](https://github.com/taleylon/pydobotlab/blob/main/exa
 [smiley drawing](https://github.com/taleylon/pydobotlab/blob/main/examples/draw_smiley.py),
 or [two arms with live panels](https://github.com/taleylon/pydobotlab/blob/main/examples/two_dobots_with_panels.py).
 The [user guide](https://taleylon.github.io/pydobotlab/) covers the API,
-control panel, broker, and wire protocol.
+control panel, and broker.
 
 ## License
 

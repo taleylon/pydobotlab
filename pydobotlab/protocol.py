@@ -27,6 +27,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import IntEnum
 
+from .commands import check_allowed
 from .errors import DobotProtocolError
 
 HEADER = b"\xaa\xaa"
@@ -125,11 +126,19 @@ def calculate_checksum(payload: bytes) -> int:
 
 
 def pack(cmd_id: int, ctrl: int, params: bytes = b"") -> bytes:
-    """Serialize a frame to bytes ready for the wire."""
+    """Serialize a frame to bytes ready for the wire.
+
+    Every frame the package sends is built here, so the check that only the
+    commands of the library's functions are sent is made here.
+
+    Raises:
+        DobotCommandNotAllowedError: see :func:`pydobotlab.commands.check_allowed`.
+    """
     if not 0 <= cmd_id <= 0xFF:
         raise ValueError(f"cmd_id out of range: {cmd_id}")
     if not 0 <= ctrl <= 0xFF:
         raise ValueError(f"ctrl out of range: {ctrl}")
+    check_allowed(cmd_id, is_write=bool(ctrl & CTRL_RW))
     payload_length = 2 + len(params)  # id + ctrl + params
     if payload_length > 0xFF:
         raise ValueError(f"params too long: {len(params)} bytes")

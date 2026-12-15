@@ -27,7 +27,7 @@ def test_every_alarm_has_a_short_line_without_codes(alarm):
         (0x43, "The rear arm (J2) reached its limit. Jog J2+ to move it back."),
         (0x44, "The forearm (J3) reached its limit. Jog J3- to move it back."),
         (0x47, "The end-effector rotation (J4) reached its limit. Jog J4+ to move it back."),
-        (0x48, "The arm is stretched to its limit. Jog back the way it came."),
+        (0x48, "The arm is stretched out to its limit. Jog it back toward the base (X- or J3+)."),
         (0x31, "The rear arm (J2) moved too fast. Lower the speed, then press Clear Alarm."),
         (0x52, "The forearm (J3) lost steps. Press Home."),
         (0x11, "The target is out of reach. Press Clear Alarm and choose a reachable target."),

@@ -6,7 +6,6 @@ Public surface kept small and stable; everything else lives in submodules.
 from __future__ import annotations
 
 from .alarms import Alarm, AlarmSet
-from .commands import CommandID
 from .device import Dobot, Magician, Pose
 from .discovery import (
     KNOWN_DOBOT_USB_IDS,
@@ -23,9 +22,11 @@ from .discovery import (
 )
 from .errors import (
     DobotAlarmError,
+    DobotCommandNotAllowedError,
     DobotConfigError,
     DobotConnectionError,
     DobotError,
+    DobotHomingError,
     DobotKinematicError,
     DobotLostStepError,
     DobotOverspeedError,
@@ -44,7 +45,6 @@ __all__ = [
     "Pose",
     "Alarm",
     "AlarmSet",
-    "CommandID",
     "PTPMode",
     "JOGCmd",
     "JogMode",
@@ -65,7 +65,9 @@ __all__ = [
     # Errors
     "DobotError",
     "DobotProtocolError",
+    "DobotCommandNotAllowedError",
     "DobotTimeoutError",
+    "DobotHomingError",
     "DobotConfigError",
     "DobotConnectionError",
     "DobotPortInUseError",
@@ -77,4 +79,4 @@ __all__ = [
     "DobotSystemAlarmError",
 ]
 
-__version__ = "0.2.2.1"
+__version__ = "0.3"

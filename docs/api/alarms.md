@@ -123,7 +123,7 @@ Alarm codes, as defined in the [Dobot Magician ALARM Description](../Dobot-Magic
 | `0x48`, `0x49` | `LIMIT_POS_PARALLELOGRAM`, `LIMIT_NEG_PARALLELOGRAM` | The rear arm and forearm are stretched or folded to their limit. | The arm leaves the limit. |
 | `0x50` to `0x53` | `LOST_STEP_J1` to `LOST_STEP_J4` | A joint lost steps. | The arm is homed. |
 
-"Cleared" means [`clear_alarm`](#clear_alarm) or the Clear Alarm button of the panel. The exception for each code is listed under [Alarm groups](#alarm-groups). The bitmask layout is described in [Alarm bitmask](../protocol/alarms.md).
+"Cleared" means [`clear_alarm`](#clear_alarm) or the Clear Alarm button of the panel. The exception for each code is listed under [Alarm groups](#alarm-groups).
 
 ---
 

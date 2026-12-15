@@ -16,7 +16,7 @@ Jog velocity and acceleration are set with [`set_jog_common_params`](speed.md#se
 ## `Magician.jog` {#jog}
 
 ```python
-Magician.jog(cmd, mode=JogMode.COORDINATE) -> Frame
+Magician.jog(cmd, mode=JogMode.COORDINATE) -> None
 ```
 
 Start or stop jog motion.
@@ -29,8 +29,6 @@ Motion continues until the next `jog` call or [`jog_stop`](#jog_stop). Jog comma
 |---|---|---|
 | `cmd` | [`JOGCmd`](#jogcmd) or `int` | Direction. `JOGCmd.IDLE` stops. |
 | `mode` | [`JogMode`](#jogmode), default `JogMode.COORDINATE` | Interpret `cmd` as a Cartesian axis or a joint. |
-
-**Returns** [`Frame`](low-level.md#frame): acknowledgement from the arm.
 
 **Example**
 

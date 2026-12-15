@@ -2,7 +2,7 @@
 
 Python control for the Dobot Magician. pydobotlab implements the 28 Python functions of the [DobotLab Magician manual](https://cdn.release.dobot.cc/dobotlab-doc/dobotlab/coding-manual-en/20260205/Dobot%20Magician/Dobot%20Magician.html) with the same names and arguments, and adds waiting and alarm handling, command batching, and pose streaming. All ten `ptp` modes are supported. See [DobotLab compatibility](api/dobotlab.md).
 
-It communicates over serial with `pyserial` using the [Dobot Communication Protocol V1.1.5](Dobot-Communication-Protocol-V1.1.5.pdf). No vendor library or DobotStudio installation is required.
+It communicates over serial with `pyserial` using the [Dobot Communication Protocol V1.1.5](Dobot-Communication-Protocol-V1.1.5.pdf). No vendor library or DobotStudio installation is required. Only the commands of its functions are sent to the arm.
 
 Scripts connect through the desktop control panel, so a script and the panel control the same arm at the same time. A simulator allows use without hardware.
 
@@ -22,7 +22,6 @@ python -m pip install pydobotlab
 2. [User Guide](guide/workspace.md): workspace, motion patterns, alarm recovery, and pose streaming.
 3. [API Reference](api/overview.md): every public class, method, and function.
 4. [Control Panel & Broker](panel/overview.md): the PySide6 panel and the TCP broker that lets the panel and a script share one arm.
-5. [Protocol Reference](protocol/frame-format.md): frame format, control byte, command IDs, and the method-to-command mapping.
 
 The [table of contents](SUMMARY.md) lists every page.
 
