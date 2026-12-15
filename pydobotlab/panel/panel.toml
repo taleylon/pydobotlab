@@ -53,6 +53,21 @@ text = "The panel could not start its connection service on port {port}: {error}
 # Shown when the arm does not answer the control panel.
 [connection]
 not_responding = "The arm is not responding. Check that it is turned on and its USB cable is connected, then press Reconnect."
+# The arm has just started (power-on or reset): the controls stay disabled.
+# {seconds} is the time left.
+starting = "The arm is starting. Wait for the green light ({seconds} s)."
+ready = "The arm is ready."
+
+# Home stopped because the arm stopped moving before it reached home.
+[home]
+status = "homing stopped"
+stopped_title = "Homing stopped"
+stopped = "Homing stopped before the arm reached home. Something may be blocking the arm. Clear the space around it, then press Home again."
+
+# Clear Alarm pressed while the arm is at a limit: the alarm comes back at once.
+[clear_alarm]
+at_limit_title = "The arm is at its limit"
+at_limit = "The alarm cannot be cleared while the arm is at its limit. Jog the arm back; the alarm then ends by itself."
 
 # The arm's firmware version, in the status bar. {major}, {minor} and
 # {revision} are the numbers the arm reports.
@@ -101,5 +116,5 @@ PLAN_ARC_INPUT_PARAMETER = "The arc points are invalid. Press Clear Alarm and ch
 PLAN_JUMP_PARAMETER = "The JUMP parameters are invalid. Press Clear Alarm and change them."
 MOVE_INVERSE_SINGULARITY = "The path passes a pose the arm cannot follow. Press Clear Alarm and change the path."
 MOVE_INVERSE_LIMIT = "The path needs a joint beyond its limit. Press Clear Alarm and change the path."
-LIMIT_POS_PARALLELOGRAM = "The arm is stretched to its limit. Jog back the way it came."
+LIMIT_POS_PARALLELOGRAM = "The arm is stretched out to its limit. Jog it back toward the base (X- or J3+)."
 LIMIT_NEG_PARALLELOGRAM = "The arm is folded to its limit. Jog back the way it came."
