@@ -41,14 +41,14 @@ How each alarm ends is listed under [`Alarm`](../api/alarms.md#alarm), and the e
 | Alarm | Recovery |
 |---|---|
 | Planning or motion (`PLAN_*`, `MOVE_*`) | Call `clear_alarm()`, then retry with a reachable target. |
-| Joint or parallelogram limit (`LIMIT_*`) | Jog the joint back off the limit; the alarm ends by itself. |
+| Joint or parallelogram limit (`LIMIT_*`) | Jog the joint back off the limit; the alarm ends by itself. For `LIMIT_POS_PARALLELOGRAM`, the arm is stretched out: jog X- or J3+. |
 | Overspeed (`OVERSPEED_J*`) | Lower `motion_params`, then call `clear_alarm()`. |
 | Lost step (`LOST_STEP_J*`) | Call `set_home()`. |
 | System (`PUBLIC_*`) | `PUBLIC_RESET` and `PUBLIC_UNDEFINED_INSTRUCTION`: call `clear_alarm()`. Others: power-cycle the arm. |
 
 ## Clearing
 
-[`clear_alarm`](../api/alarms.md#clear_alarm) reads the alarms again after clearing. If the cause persists, for example a joint still pressed against its limit, the alarm becomes active again at once and stays active, and `clear_alarm` raises its exception. The Clear Alarm button of the panel shows the same message.
+[`clear_alarm`](../api/alarms.md#clear_alarm) reads the alarms again after clearing. If the cause persists, for example a joint still pressed against its limit, the alarm becomes active again at once and stays active, and `clear_alarm` raises its exception. The Clear Alarm button of the panel shows the same message. For a limit alarm, both say to jog the arm back.
 
 ```python
 try:

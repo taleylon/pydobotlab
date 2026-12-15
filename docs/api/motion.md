@@ -144,7 +144,10 @@ Works also during an alarm, as in DobotLab: the arm homes, and the alarms are cl
 
 **Returns** `bool`: `True`.
 
-**Raises** [`DobotAlarmError`](errors.md#dobotalarmerror) subclass: an alarm comes back after clearing, as with [`clear_alarm`](alarms.md#clear_alarm).
+**Raises**
+
+- [`DobotAlarmError`](errors.md#dobotalarmerror) subclass: an alarm comes back after clearing, as with [`clear_alarm`](alarms.md#clear_alarm).
+- [`DobotHomingError`](errors.md#dobothomingerror): the arm stopped moving for 5 seconds before it reached home, for example because something blocks it. The arm's command queue is cleared.
 
 ---
 

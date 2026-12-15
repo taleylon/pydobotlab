@@ -17,7 +17,6 @@ This reference describes every public object in pydobotlab. Objects are importab
 | [I/O and sensors](io.md) | Digital and analog I/O, PWM, color and infrared sensors. |
 | [Accessories](accessories.md) | Conveyor, slideway, and lost-step detection. |
 | [Pose stream](pose-stream.md) | Background pose polling. |
-| [Low-level commands](low-level.md) | Raw protocol commands and parameter packing. |
 | [Discovery](discovery.md) | Finding and probing serial ports. |
 | [Broker](broker.md) | Sharing one arm between several clients. |
 | [Simulator](simulator.md) | Simulated arms for use without hardware. |
@@ -39,7 +38,7 @@ This reference describes every public object in pydobotlab. Objects are importab
     bot.connect()
     ```
 
-- The protocol command sent by each method is listed in [Method ↔ command mapping](../protocol/method-to-cmd.md).
+- Only the commands of these functions are sent to the arm. A program cannot send other commands, for example ones that change the home position or the calibration; they raise [`DobotCommandNotAllowedError`](errors.md#dobotcommandnotallowederror).
 
 ## Deprecated aliases
 
