@@ -1,8 +1,15 @@
-"""Command IDs for the Dobot Magician communication protocol (V1.1.5).
+"""The protocol commands that pydobotlab sends to the Dobot Magician.
 
-Every command the firmware understands has a single byte ID. The same ID is used
-for both the "set" (write) and "get" (read) form of a command - the ``rw`` bit
-of the control byte (see :mod:`pydobotlab.protocol`) selects which one.
+Every command has a single byte ID. The same ID is used for both the "set"
+(write) and "get" (read) form of a command - the ``rw`` bit of the control byte
+(see :mod:`pydobotlab.protocol`) selects which one.
+
+:class:`CommandID` lists only the commands that the library's functions use, and
+:func:`check_allowed` refuses every other command and every other direction of
+these commands. :func:`pydobotlab.protocol.pack` calls it for each frame, so no
+code path in the package (scripts, the control panel, the broker) can send a
+command that has no function, for example one that moves the home position or
+overwrites the calibration.
 
 Reference: https://taleylon.github.io/pydobotlab/Dobot-Communication-Protocol-V1.1.5.pdf
 """
@@ -10,6 +17,9 @@ Reference: https://taleylon.github.io/pydobotlab/Dobot-Communication-Protocol-V1
 from __future__ import annotations
 
 from enum import IntEnum
+
+from .config import get_config
+from .errors import DobotCommandNotAllowedError
 
 
 class CommandID(IntEnum):
@@ -19,12 +29,9 @@ class CommandID(IntEnum):
     GET_DEVICE_VERSION = 2
     GET_SET_DEVICE_WITH_L = 3
     GET_DEVICE_TIME = 4
-    GET_DEVICE_ID = 5
 
     # ---- Real-time pose ----------------------------------------------------
     GET_POSE = 10  # x, y, z, r, j1..j4
-    RESET_POSE = 11
-    GET_KINEMATICS = 12
     GET_POSE_L = 13  # sliding rail position
 
     # ---- Alarms ------------------------------------------------------------
@@ -32,57 +39,33 @@ class CommandID(IntEnum):
     CLEAR_ALL_ALARMS_STATE = 20  # same id, write-side
 
     # ---- HOME --------------------------------------------------------------
-    GET_SET_HOME_PARAMS = 30
+    GET_SET_HOME_PARAMS = 30  # read only: writing would move the arm's home position
     SET_HOME_CMD = 31
-    SET_AUTO_LEVELING = 32
-
-    # ---- Handhold teaching -------------------------------------------------
-    GET_SET_HHT_TRIG_MODE = 40
-    GET_SET_HHT_TRIG_OUTPUT_ENABLED = 41
-    GET_HHT_TRIG_OUTPUT = 42
-
-    # ---- Arm orientation ---------------------------------------------------
-    GET_SET_ARM_ORIENTATION = 50
 
     # ---- End effector ------------------------------------------------------
-    GET_SET_END_EFFECTOR_PARAMS = 60
+    GET_SET_END_EFFECTOR_PARAMS = 60  # read only: the end-effector offsets
     GET_SET_END_EFFECTOR_LASER = 61
     GET_SET_END_EFFECTOR_SUCTION_CUP = 62
     GET_SET_END_EFFECTOR_GRIPPER = 63
 
     # ---- JOG ---------------------------------------------------------------
-    GET_SET_JOG_JOINT_PARAMS = 70
-    GET_SET_JOG_COORDINATE_PARAMS = 71
     GET_SET_JOG_COMMON_PARAMS = 72
     SET_JOG_CMD = 73
-    GET_SET_JOG_L_PARAMS = 74
 
     # ---- PTP ---------------------------------------------------------------
-    GET_SET_PTP_JOINT_PARAMS = 80
-    GET_SET_PTP_COORDINATE_PARAMS = 81
     GET_SET_PTP_JUMP_PARAMS = 82
     GET_SET_PTP_COMMON_PARAMS = 83
     SET_PTP_CMD = 84
     GET_SET_PTP_L_PARAMS = 85
     SET_PTP_WITH_L_CMD = 86
-    GET_SET_PTP_JUMP_2_PARAMS = 87
-    SET_PTP_PO_CMD = 88
-    SET_PTP_PO_WITH_L_CMD = 89
 
     # ---- Continuous path (CP) ----------------------------------------------
     GET_SET_CP_PARAMS = 90
     SET_CP_CMD = 91
-    SET_CP_LE_CMD = 92  # laser engraving
+    SET_CP_LE_CMD = 92  # continuous path with laser power (laser engraving)
 
-    # ---- ARC ---------------------------------------------------------------
-    GET_SET_ARC_PARAMS = 100
-    SET_ARC_CMD = 101
-    SET_CIRCLE_CMD = 102
-    GET_SET_ARC_COMMON_PARAMS = 103
-
-    # ---- Wait / trig -------------------------------------------------------
+    # ---- Wait --------------------------------------------------------------
     SET_WAIT_CMD = 110
-    SET_TRIG_CMD = 120
 
     # ---- Extended I/O ------------------------------------------------------
     GET_SET_IO_MULTIPLEXING = 130
@@ -91,25 +74,8 @@ class CommandID(IntEnum):
     GET_IO_DI = 133
     GET_IO_ADC = 134
     SET_E_MOTOR = 135
-    SET_E_MOTOR_S = 136
     GET_SET_COLOR_SENSOR = 137
     GET_SET_INFRARED_SENSOR = 138
-
-    # ---- Calibration -------------------------------------------------------
-    GET_SET_ANGLE_SENSOR_STATIC_ERROR = 140
-    GET_SET_ANGLE_SENSOR_COEF = 141
-    GET_SET_BASE_DECODER_STATIC_ERROR = 142
-    GET_SET_LR_HAND_CALIBRATE_VALUE = 143
-
-    # ---- WIFI --------------------------------------------------------------
-    GET_SET_WIFI_CONFIG_MODE = 150
-    GET_SET_WIFI_SSID = 151
-    GET_SET_WIFI_PASSWORD = 152
-    GET_SET_WIFI_IP_ADDRESS = 153
-    GET_SET_WIFI_NETMASK = 154
-    GET_SET_WIFI_GATEWAY = 155
-    GET_SET_WIFI_DNS = 156
-    GET_WIFI_CONNECT_STATUS = 157
 
     # ---- Lost-step detection -----------------------------------------------
     GET_SET_LOST_STEP_PARAMS = 170
@@ -119,8 +85,84 @@ class CommandID(IntEnum):
     SET_QUEUED_CMD_START_EXEC = 240
     SET_QUEUED_CMD_STOP_EXEC = 241
     SET_QUEUED_CMD_FORCE_STOP_EXEC = 242
-    SET_QUEUED_CMD_START_DOWNLOAD = 243
-    SET_QUEUED_CMD_STOP_DOWNLOAD = 244
     SET_QUEUED_CMD_CLEAR = 245
     GET_QUEUED_CMD_CURRENT_INDEX = 246
     GET_QUEUED_CMD_LEFT_SPACE = 247
+
+
+# Commands read by the library's functions (rw bit 0).
+READ_COMMANDS: frozenset[int] = frozenset(
+    {
+        CommandID.GET_DEVICE_SN,
+        CommandID.GET_SET_DEVICE_NAME,
+        CommandID.GET_DEVICE_VERSION,
+        CommandID.GET_DEVICE_TIME,
+        CommandID.GET_POSE,
+        CommandID.GET_POSE_L,
+        CommandID.GET_ALARMS_STATE,
+        CommandID.GET_SET_HOME_PARAMS,
+        CommandID.GET_SET_END_EFFECTOR_PARAMS,
+        CommandID.GET_SET_END_EFFECTOR_LASER,
+        CommandID.GET_SET_END_EFFECTOR_SUCTION_CUP,
+        CommandID.GET_SET_END_EFFECTOR_GRIPPER,
+        CommandID.GET_SET_JOG_COMMON_PARAMS,
+        CommandID.GET_SET_PTP_JUMP_PARAMS,
+        CommandID.GET_SET_PTP_COMMON_PARAMS,
+        CommandID.GET_IO_DI,
+        CommandID.GET_IO_ADC,
+        CommandID.GET_SET_COLOR_SENSOR,
+        CommandID.GET_SET_INFRARED_SENSOR,
+        CommandID.GET_QUEUED_CMD_CURRENT_INDEX,
+        CommandID.GET_QUEUED_CMD_LEFT_SPACE,
+    }
+)
+
+# Commands written by the library's functions (rw bit 1), immediate or queued.
+WRITE_COMMANDS: frozenset[int] = frozenset(
+    {
+        CommandID.GET_SET_DEVICE_WITH_L,
+        CommandID.CLEAR_ALL_ALARMS_STATE,
+        CommandID.SET_HOME_CMD,
+        CommandID.GET_SET_END_EFFECTOR_LASER,
+        CommandID.GET_SET_END_EFFECTOR_SUCTION_CUP,
+        CommandID.GET_SET_END_EFFECTOR_GRIPPER,
+        CommandID.GET_SET_JOG_COMMON_PARAMS,
+        CommandID.SET_JOG_CMD,
+        CommandID.GET_SET_PTP_JUMP_PARAMS,
+        CommandID.GET_SET_PTP_COMMON_PARAMS,
+        CommandID.SET_PTP_CMD,
+        CommandID.GET_SET_PTP_L_PARAMS,
+        CommandID.SET_PTP_WITH_L_CMD,
+        CommandID.GET_SET_CP_PARAMS,
+        CommandID.SET_CP_CMD,
+        CommandID.SET_CP_LE_CMD,
+        CommandID.SET_WAIT_CMD,
+        CommandID.GET_SET_IO_MULTIPLEXING,
+        CommandID.GET_SET_IO_DO,
+        CommandID.GET_SET_IO_PWM,
+        CommandID.SET_E_MOTOR,
+        CommandID.GET_SET_COLOR_SENSOR,
+        CommandID.GET_SET_INFRARED_SENSOR,
+        CommandID.GET_SET_LOST_STEP_PARAMS,
+        CommandID.SET_LOST_STEP_CMD,
+        CommandID.SET_QUEUED_CMD_START_EXEC,
+        CommandID.SET_QUEUED_CMD_STOP_EXEC,
+        CommandID.SET_QUEUED_CMD_FORCE_STOP_EXEC,
+        CommandID.SET_QUEUED_CMD_CLEAR,
+    }
+)
+
+
+def check_allowed(command_id: int, *, is_write: bool) -> None:
+    """Raise unless a library function sends ``command_id`` in this direction.
+
+    Raises:
+        DobotCommandNotAllowedError: the command, or this direction of it, is
+            not one the library sends.
+    """
+    allowed = WRITE_COMMANDS if is_write else READ_COMMANDS
+    if command_id not in allowed:
+        message = get_config()["messages"]["command_not_allowed"]
+        raise DobotCommandNotAllowedError(
+            message.format(command_id=command_id, direction="write" if is_write else "read")
+        )
