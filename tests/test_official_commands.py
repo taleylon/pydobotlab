@@ -125,3 +125,40 @@ def test_conveyor_uses_signed_pulse_rate_from_dobotlink(robot):
     assert robot.set_converyor(index=robot.Stepper2, enable=True, speed=-250) is True
 
     assert first_frame_sent(robot) == call(135, 3, b"\x01\x01" + struct.pack("<i", -250))
+
+
+def test_home_params_are_read_as_x_y_z_r(robot):
+    robot._transport.send_frame.return_value = unpack(
+        pack(30, 0, struct.pack("<4f", 210, -5, 40, 15))
+    )
+
+    assert robot.get_home_params() == (210, -5, 40, 15)
+
+    robot._transport.send_frame.assert_called_once_with(30, 0, b"")
+
+
+def test_a_short_home_params_reply_is_a_protocol_error(robot):
+    from pydobotlab import DobotProtocolError
+
+    robot._transport.send_frame.return_value = unpack(pack(30, 0, struct.pack("<2f", 210, -5)))
+
+    with pytest.raises(DobotProtocolError, match="expected 16"):
+        robot.get_home_params()
+
+
+def test_laser_path_sends_mode_position_and_power(robot):
+    robot._transport.send_frame.return_value = unpack(pack(92, 3, struct.pack("<Q", 7)))
+
+    assert robot.cp_laser(220, 10, -40, power=35, mode=0) == 7
+
+    robot._transport.send_frame.assert_called_once_with(
+        92, 3, b"\x00" + struct.pack("<4f", 220, 10, -40, 35)
+    )
+
+
+@pytest.mark.parametrize("power", [-1, 100.5])
+def test_laser_power_outside_0_to_100_is_refused_before_sending(robot, power):
+    with pytest.raises(ValueError, match="power"):
+        robot.cp_laser(220, 10, -40, power=power)
+
+    robot._transport.send_frame.assert_not_called()

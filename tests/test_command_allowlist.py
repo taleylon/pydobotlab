@@ -88,9 +88,12 @@ def test_the_direction_is_checked():
     pack(CommandID.GET_SET_DEVICE_NAME, 0)  # get_device_name
     with pytest.raises(DobotCommandNotAllowedError, match="write"):
         pack(CommandID.GET_SET_DEVICE_NAME, CTRL_RW, b"student\x00")
+    pack(SET_HOME_PARAMS, 0)  # get_home_params
+    with pytest.raises(DobotCommandNotAllowedError, match="write"):
+        pack(SET_HOME_PARAMS, CTRL_RW, pack_floats(100.0, 0.0, 0.0, 0.0))
     pack(CommandID.SET_HOME_CMD, CTRL_RW | CTRL_QUEUED, bytes(4))  # set_home
     with pytest.raises(DobotCommandNotAllowedError, match="read"):
-        pack(SET_HOME_PARAMS, 0)
+        pack(CommandID.SET_HOME_CMD, 0)
 
 
 @pytest.mark.parametrize(
@@ -117,6 +120,7 @@ def test_private_routes_send_nothing_to_the_arm(arm, send):
 
 def test_every_function_works_with_the_allowed_commands(arm):
     arm.set_home()
+    assert arm.get_home_params() == (200.0, 0.0, 50.0, 0.0)
     arm.ptp(PTPMode.MOVJ_XYZ, 200, 0, 50, 0)
     arm.set_r(10)
     arm.jump_params = 100, 20
@@ -150,6 +154,7 @@ def test_every_function_works_with_the_allowed_commands(arm):
     arm.get_jog_common_params()
     arm.set_cp_params(100, 50)
     arm.wait_for(arm.cp(200, 10, 50))
+    arm.wait_for(arm.cp_laser(200, 10, 50, power=40))
     arm.move_to(200, 0, 50)
     arm.jog(JOGCmd.AP_DOWN)
     arm.jog_stop()
