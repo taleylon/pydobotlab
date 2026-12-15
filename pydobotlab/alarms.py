@@ -109,7 +109,7 @@ _TROUBLESHOOT: dict[Alarm, str] = {
     Alarm.LIMIT_NEG_J3: "joint 3 (forearm) at its negative limit - jog J3 positive",
     Alarm.LIMIT_POS_J4: "joint 4 (end-effector rotation) at its positive limit - jog J4 negative",
     Alarm.LIMIT_NEG_J4: "joint 4 (end-effector rotation) at its negative limit - jog J4 positive",
-    Alarm.LIMIT_POS_PARALLELOGRAM: "rear arm and forearm stretched to their limit - jog back the way the arm came",
+    Alarm.LIMIT_POS_PARALLELOGRAM: "the arm is stretched out to its limit - jog it back toward the base (X- or J3+)",
     Alarm.LIMIT_NEG_PARALLELOGRAM: "rear arm and forearm folded to their limit - jog back the way the arm came",
     # Lost step
     Alarm.LOST_STEP_J1: "joint 1 lost steps - call set_home()",
@@ -140,6 +140,14 @@ _BAND_TROUBLESHOOT: dict[int, str] = {
 
 # Backwards-compat: AlarmSet.describe() used to read this dict directly.
 _DESCRIPTIONS: dict[Alarm, str] = _TROUBLESHOOT
+
+
+def is_limit_alarm(code: int) -> bool:
+    """Whether ``code`` is a joint or parallelogram limit alarm (0x40 to 0x4F).
+
+    Such an alarm comes back when cleared while the arm is still at the limit.
+    """
+    return int(code) & 0xF0 == 0x40
 
 
 def label_unmapped_alarm(code: int) -> str:
