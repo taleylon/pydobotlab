@@ -146,6 +146,49 @@ def test_a_short_home_params_reply_is_a_protocol_error(robot):
         robot.get_home_params()
 
 
+@pytest.mark.parametrize(
+    ("method", "command_id"),
+    [
+        ("get_endeffector_laser", 61),
+        ("get_endeffector_suctioncup", 62),
+        ("get_endeffector_gripper", 63),
+    ],
+)
+@pytest.mark.parametrize(
+    ("reply", "state"), [(b"\x01\x00", (True, False)), (b"\x01\x01", (True, True))]
+)
+def test_end_effector_state_is_read_as_enable_and_on(robot, method, command_id, reply, state):
+    robot._transport.send_frame.return_value = unpack(pack(command_id, 0, reply))
+
+    assert getattr(robot, method)() == state
+
+    robot._transport.send_frame.assert_called_once_with(command_id, 0, b"")
+
+
+def test_end_effector_offsets_are_read_as_x_y_z(robot):
+    robot._transport.send_frame.return_value = unpack(pack(60, 0, struct.pack("<3f", 59.7, 0, 0)))
+
+    assert robot.get_endeffector_params() == pytest.approx((59.7, 0, 0))
+
+    robot._transport.send_frame.assert_called_once_with(60, 0, b"")
+
+
+@pytest.mark.parametrize(
+    ("method", "command_id", "reply"),
+    [
+        ("get_endeffector_params", 60, struct.pack("<2f", 59.7, 0)),
+        ("get_endeffector_suctioncup", 62, b"\x01"),
+    ],
+)
+def test_a_short_end_effector_reply_is_a_protocol_error(robot, method, command_id, reply):
+    from pydobotlab import DobotProtocolError
+
+    robot._transport.send_frame.return_value = unpack(pack(command_id, 0, reply))
+
+    with pytest.raises(DobotProtocolError, match="expected"):
+        getattr(robot, method)()
+
+
 def test_laser_path_sends_mode_position_and_power(robot):
     robot._transport.send_frame.return_value = unpack(pack(92, 3, struct.pack("<Q", 7)))
 

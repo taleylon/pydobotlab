@@ -12,6 +12,7 @@ from pydobotlab.simulator import install_simulator, stop_all
 
 SET_HOME_PARAMS = 30
 SET_AUTO_LEVELING = 32
+SET_END_EFFECTOR_PARAMS = 60
 SET_DEVICE_NAME = 1
 RESET_POSE = 11
 SET_ANGLE_SENSOR_STATIC_ERROR = 140
@@ -23,6 +24,7 @@ SET_ARC_CMD = 101
 REFUSED_WRITES = [
     SET_HOME_PARAMS,
     SET_AUTO_LEVELING,
+    SET_END_EFFECTOR_PARAMS,
     SET_DEVICE_NAME,
     RESET_POSE,
     SET_ANGLE_SENSOR_STATIC_ERROR,
@@ -134,8 +136,12 @@ def test_every_function_works_with_the_allowed_commands(arm):
     arm.get_di("DI_03")
     arm.get_adc("AD_04")
     arm.set_endeffector_suctioncup(True, True)
+    assert arm.get_endeffector_suctioncup() == (True, True)
     arm.set_endeffector_gripper(True, False)
+    assert arm.get_endeffector_gripper() == (True, False)
     arm.set_endeffector_laser(False, False)
+    assert arm.get_endeffector_laser() == (False, False)
+    assert len(arm.get_endeffector_params()) == 3
     arm.set_infrared_sensor(1, True)
     arm.get_infrared_sensor(1)
     arm.set_color_sensor(2, True)
