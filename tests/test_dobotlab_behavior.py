@@ -19,6 +19,7 @@ from pydobotlab import (
     DobotKinematicError,
     DobotLostStepError,
     DobotOverspeedError,
+    DobotQueueFullError,
     DobotSystemAlarmError,
     Magician,
 )
@@ -244,6 +245,168 @@ def test_batch_discards_its_commands_when_the_block_raises(robot):
             raise RuntimeError("error in the program")
     time.sleep(0.3)
     assert position(robot) == (200, 0, 50)
+
+
+def test_batch_fills_the_queue_to_its_last_slot(robot):
+    get_or_create_fake("/dev/sim0").queue_capacity = 3
+    with robot.batch():
+        for y in (10, 20, 30):
+            robot.ptp(mode=2, x=230, y=y, z=10, r=0)
+    assert position(robot) == (230, 30, 10)
+
+
+def sent_targets(arm: Magician) -> list[float]:
+    """The y of every PTP move sent to the arm from now on, in order."""
+    targets = []
+    send = arm._send_command
+
+    def recording_send(command_id, params=b"", **options):
+        if command_id == CommandID.SET_PTP_CMD:
+            targets.append(struct.unpack("<B4f", params)[2])
+        return send(command_id, params, **options)
+
+    arm._send_command = recording_send
+    return targets
+
+
+def test_batch_longer_than_the_queue_runs_every_command_in_order(robot):
+    get_or_create_fake("/dev/sim0").queue_capacity = 3
+    sent = sent_targets(robot)
+    targets = [10, 20, 30, 40, 50, 40, 30, 20, 10, 0]
+    with robot.batch():
+        for y in targets:
+            robot.ptp(mode=2, x=230, y=y, z=10, r=0)
+        assert sent == [10, 20, 30]  # the rest wait until the block ends
+        assert position(robot) == (200, 0, 50)
+    assert sent == targets
+    assert robot.queued_cmd_current_index() == len(targets)  # the arm dropped none
+    assert position(robot) == (230, 0, 10)
+
+
+def test_batch_sends_only_into_free_slots(robot):
+    arm = get_or_create_fake("/dev/sim0")
+    arm.queue_capacity = 3
+    queue_lengths = []
+    enqueue = arm.enqueue
+
+    def recording_enqueue(*args, **options):
+        queue_lengths.append(len(arm._queue))
+        return enqueue(*args, **options)
+
+    arm.enqueue = recording_enqueue
+    with robot.batch():
+        for _ in range(12):
+            robot.wait(0.05)
+    assert len(queue_lengths) == 12
+    assert max(queue_lengths) < 3
+
+
+def test_cp_returns_the_index_of_a_command_that_waits(robot):
+    get_or_create_fake("/dev/sim0").queue_capacity = 3
+    with robot.batch():
+        indexes = [robot.cp(230, y, 10) for y in range(8)]
+    assert indexes == list(range(indexes[0], indexes[0] + 8))
+    assert robot.queued_cmd_current_index() == indexes[-1]
+
+
+def test_long_batch_runs_nothing_when_the_block_raises(robot):
+    get_or_create_fake("/dev/sim0").queue_capacity = 3
+    with pytest.raises(RuntimeError):
+        with robot.batch():
+            for y in (10, 20, 30, 40, 50):
+                robot.ptp(mode=2, x=230, y=y, z=10, r=0)
+            raise RuntimeError("error in the program")
+    time.sleep(0.3)
+    assert position(robot) == (200, 0, 50)
+    sent = sent_targets(robot)
+    with robot.batch():  # sends none of the commands of the batch before it
+        robot.ptp(mode=2, x=230, y=-10, z=10, r=0)
+    assert sent == [-10]
+
+
+def test_alarm_in_a_long_batch_raises_and_stops_it(robot):
+    get_or_create_fake("/dev/sim0").queue_capacity = 3
+    with pytest.raises(DobotKinematicError):
+        with robot.batch():
+            for y in (10, 20, 30, 40):
+                robot.ptp(mode=2, x=230, y=y, z=10, r=0)
+            robot.ptp(mode=1, **UNREACHABLE)
+            for y in range(20):
+                robot.ptp(mode=2, x=230, y=y, z=10, r=0)
+    assert position(robot) == (230, 40, 10)
+    robot.clear_alarm()
+    time.sleep(0.3)
+    assert position(robot) == (230, 40, 10)  # the rest of the batch was discarded
+
+
+def test_batch_raises_when_the_arm_drops_a_command(robot):
+    get_or_create_fake("/dev/sim0").queue_capacity = 3
+    robot.queued_cmd_left_space = lambda: 5  # as if others then filled two of the slots
+    with pytest.raises(DobotQueueFullError, match="did not take command 4"):
+        with robot.batch():
+            for y in (10, 20, 30, 40):
+                robot.ptp(mode=2, x=230, y=y, z=10, r=0)
+    time.sleep(0.3)
+    assert position(robot) == (200, 0, 50)
+
+
+def test_batch_stops_when_the_arm_drops_a_command_while_it_runs(robot):
+    get_or_create_fake("/dev/sim0").queue_capacity = 3
+    free_slots = iter([3])
+    robot.queued_cmd_left_space = lambda: next(free_slots, 5)
+    with pytest.raises(DobotQueueFullError, match="did not take command 4"):
+        with robot.batch():
+            robot.wait(1)  # keeps the queue full
+            for y in (10, 20, 30, 40):
+                robot.ptp(mode=2, x=230, y=y, z=10, r=0)
+    time.sleep(0.3)
+    assert position(robot) == (200, 0, 50)
+
+
+def test_batch_reads_the_free_space_once(robot):
+    reads = []
+    read_free_space = robot.queued_cmd_left_space
+
+    def counting_read():
+        reads.append(1)
+        return read_free_space()
+
+    robot.queued_cmd_left_space = counting_read
+    with robot.batch():
+        for y in (10, 20, 30):
+            robot.ptp(mode=2, x=230, y=y, z=10, r=0)
+    assert len(reads) == 1
+
+
+def test_commands_outside_a_batch_do_not_read_the_free_space(robot):
+    robot.queued_cmd_left_space = Mock(side_effect=AssertionError("read outside a batch"))
+    robot.ptp(mode=2, x=230, y=10, z=10, r=0)
+    assert position(robot) == (230, 10, 10)
+
+
+def test_simulator_reports_the_free_space_of_its_queue():
+    arm = FakeDobot("/dev/sim-space", queue_capacity=5)
+    try:
+        arm.handle_frame(pack(CommandID.SET_QUEUED_CMD_STOP_EXEC, 1))
+        move = struct.pack("<B4f", 1, 260.0, 0.0, 50.0, 0.0)
+        arm.handle_frame(pack(CommandID.SET_PTP_CMD, 3, move))
+        arm.handle_frame(pack(CommandID.SET_PTP_CMD, 3, move))
+        reply = unpack(arm.handle_frame(pack(CommandID.GET_QUEUED_CMD_LEFT_SPACE, 0)))
+        assert struct.unpack("<I", reply.params[:4]) == (3,)
+    finally:
+        arm.stop()
+
+
+def test_simulator_drops_a_command_sent_to_a_full_queue():
+    arm = FakeDobot("/dev/sim-full", queue_capacity=2)
+    try:
+        arm.handle_frame(pack(CommandID.SET_QUEUED_CMD_STOP_EXEC, 1))
+        move = struct.pack("<B4f", 1, 260.0, 0.0, 50.0, 0.0)
+        replies = [unpack(arm.handle_frame(pack(CommandID.SET_PTP_CMD, 3, move))) for _ in range(4)]
+        indexes = [struct.unpack("<Q", reply.params[:8])[0] for reply in replies]
+        assert indexes == [1, 2, 2, 2]  # as the real arm answers
+    finally:
+        arm.stop()
 
 
 # -- the simulator queue and the shared arm -------------------------------------------
