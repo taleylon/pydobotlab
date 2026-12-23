@@ -101,11 +101,14 @@ Magician.batch()
 
 Context manager that queues commands and runs them when the block exits.
 
-On entry, stops and clears the queue. Inside the block, the DobotLab functions only queue their command. On exit, starts the queue and waits until every command has executed. If the block raises, the queued commands are discarded. Nested blocks take effect only at the outermost level. `move_to` with `wait=True`, `wait_for`, and `wait_idle` do not return inside the block.
+On entry, stops and clears the queue. Inside the block, the DobotLab functions only queue their command. On exit, starts the queue and waits until every command has executed. The block can have more commands than the queue holds: the rest are sent while the arm runs, as the queue frees up. If the block raises, the queued commands are discarded. Nested blocks take effect only at the outermost level. `move_to` with `wait=True`, `wait_for`, and `wait_idle` do not return inside the block.
 
 **Returns** A context manager that yields the `Magician` instance.
 
-**Raises** [`DobotAlarmError`](errors.md#dobotalarmerror) subclass: the arm reported an alarm while running the commands.
+**Raises**
+
+- [`DobotQueueFullError`](errors.md#dobotqueuefullerror): the arm did not take a command because its queue was full.
+- [`DobotAlarmError`](errors.md#dobotalarmerror) subclass: the arm reported an alarm while running the commands.
 
 **Example**
 

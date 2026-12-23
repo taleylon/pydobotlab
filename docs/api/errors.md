@@ -12,6 +12,7 @@ DobotError
 ├── DobotCommandNotAllowedError
 ├── DobotTimeoutError
 ├── DobotHomingError
+├── DobotQueueFullError
 └── DobotAlarmError
     ├── DobotKinematicError
     ├── DobotOverspeedError
@@ -30,6 +31,7 @@ DobotError
 | [`DobotCommandNotAllowedError`](#dobotcommandnotallowederror) | A command that no function sends was refused. |
 | [`DobotTimeoutError`](#dobottimeouterror) | A response or wait timed out. |
 | [`DobotHomingError`](#dobothomingerror) | Homing stopped before the arm reached home. |
+| [`DobotQueueFullError`](#dobotqueuefullerror) | The arm did not take a command of a batch. |
 | [`DobotAlarmError`](#dobotalarmerror) | The arm reported an alarm. |
 | [`DobotKinematicError`](#dobotkinematicerror) | A planning, motion, or limit alarm. |
 | [`DobotOverspeedError`](#dobotoverspeederror) | A joint over-speed alarm. |
@@ -96,6 +98,12 @@ No response arrived within the read timeout, or a wait exceeded its `timeout`. R
 ## `DobotHomingError` {#dobothomingerror}
 
 Homing stopped before the arm reached its home position: the arm stopped moving for 5 seconds before homing ended, for example because something blocks it. Raised by [`set_home`](motion.md#set_home). The arm's command queue is cleared, so the arm takes new commands. Clear the space around the arm, then home it again.
+
+---
+
+## `DobotQueueFullError` {#dobotqueuefullerror}
+
+The arm did not take a command of a [`batch`](queue.md#batch) block because its command queue was full. This happens when the control panel or another program sends commands while the batch runs. The rest of the batch is discarded.
 
 ---
 
