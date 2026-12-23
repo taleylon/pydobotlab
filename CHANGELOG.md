@@ -24,6 +24,7 @@ All notable changes to pydobotlab. The format follows [Keep a Changelog](https:/
 - `Magician.get_endeffector_suctioncup`, `get_endeffector_gripper`, and `get_endeffector_laser`: read the state the arm reports, `(enable, on)`, as set by a program or the control panel.
 - `Magician.get_endeffector_params`: reads the end-effector offsets stored in the arm. They still cannot be changed.
 - `DobotHomingError`, raised by `set_home` when the arm stops moving for 5 seconds before it reaches home. The arm's command queue is cleared, so the arm takes new commands.
+- `DobotQueueFullError`, raised by `batch()` when the arm did not take a command because its queue was full, for example because the control panel sent commands at the same time. The rest of the batch is discarded.
 - Control panel: while the arm starts up, Home and every other control are disabled, as while it homes, and the status bar counts down until the arm is ready. This applies when the panel connects and after the arm is reset. Before, Home could be pressed while the LED was still yellow, and the arm then shook.
 
 ### Changed
@@ -33,6 +34,7 @@ All notable changes to pydobotlab. The format follows [Keep a Changelog](https:/
 
 ### Fixed
 
+- A `batch()` block with more commands than the arm's queue holds (32) stopped partway through with no error. A block can now have any number of commands: those that do not fit are sent while the arm runs, only as many at a time as the queue has free slots, so the arm does not pause between them.
 - `set_home` and the panel's Home button waited forever when something blocked the arm during homing. They now end with `DobotHomingError` and a message in the panel, and the controls are enabled again.
 - Hub: on Linux, an arm that was reset while its port was open came back on a new port as *Dobot Magician 2*. The hub now recognizes an arm by its serial number, which it does not show, so the arm keeps its number on another port.
 
