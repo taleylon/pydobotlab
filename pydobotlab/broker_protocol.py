@@ -5,7 +5,13 @@ from __future__ import annotations
 import socket
 import struct
 
-from .errors import DobotConnectionError, DobotError, DobotProtocolError, DobotTimeoutError
+from .errors import (
+    DobotCommandNotAllowedError,
+    DobotConnectionError,
+    DobotError,
+    DobotProtocolError,
+    DobotTimeoutError,
+)
 
 MIN_FRAME_BYTES = 6
 MAX_FRAME_BYTES = 259  # header (2), length (1), payload (255), checksum (1)
@@ -16,17 +22,21 @@ ERROR_TIMEOUT = 1  # the arm did not answer in time (the connection stays usable
 ERROR_CONNECTION = 2  # the serial link to the arm failed
 ERROR_PROTOCOL = 3  # the request, or the arm's answer, was malformed
 ERROR_INTERNAL = 4  # unexpected failure inside the broker
+ERROR_NOT_ALLOWED = 5  # a command that no pydobotlab function sends; not sent to the arm
 
 _ERROR_TYPES: dict[int, type[DobotError]] = {
     ERROR_TIMEOUT: DobotTimeoutError,
     ERROR_CONNECTION: DobotConnectionError,
     ERROR_PROTOCOL: DobotProtocolError,
     ERROR_INTERNAL: DobotConnectionError,
+    ERROR_NOT_ALLOWED: DobotCommandNotAllowedError,
 }
 
 
 def error_code_for(error: Exception) -> int:
     """Map an exception raised while serving a request to its wire error code."""
+    if isinstance(error, DobotCommandNotAllowedError):
+        return ERROR_NOT_ALLOWED
     if isinstance(error, DobotTimeoutError):
         return ERROR_TIMEOUT
     if isinstance(error, DobotProtocolError):

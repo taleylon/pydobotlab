@@ -9,7 +9,9 @@ Read the arm pose and run point-to-point, continuous-path, and homing moves.
 | [`Magician.move_to`](#move_to) | Move to a Cartesian target and wait for completion. |
 | [`Magician.set_r`](#set_r) | Rotate the end effector without moving X, Y, or Z. |
 | [`Magician.set_home`](#set_home) | Move the arm to its home position. |
+| [`Magician.get_home_params`](#get_home_params) | Read the home position stored in the arm. |
 | [`Magician.cp`](#cp) | Queue a continuous-path segment. |
+| [`Magician.cp_laser`](#cp_laser) | Queue a continuous-path segment for laser engraving. |
 | [`Pose`](#pose) | Arm pose returned by `get_pose`. |
 | [`PTPMode`](#ptpmode) | Point-to-point trajectory modes. |
 
@@ -144,7 +146,24 @@ Works also during an alarm, as in DobotLab: the arm homes, and the alarms are cl
 
 **Returns** `bool`: `True`.
 
-**Raises** [`DobotAlarmError`](errors.md#dobotalarmerror) subclass: an alarm comes back after clearing, as with [`clear_alarm`](alarms.md#clear_alarm).
+**Raises**
+
+- [`DobotAlarmError`](errors.md#dobotalarmerror) subclass: an alarm comes back after clearing, as with [`clear_alarm`](alarms.md#clear_alarm).
+- [`DobotHomingError`](errors.md#dobothomingerror): the arm stopped moving for 5 seconds before it reached home, for example because something blocks it. The arm's command queue is cleared.
+
+---
+
+## `Magician.get_home_params` {#get_home_params}
+
+```python
+Magician.get_home_params() -> tuple[float, float, float, float]
+```
+
+Read the home position stored in the arm, where [`set_home`](#set_home) moves it. The home position cannot be changed with pydobotlab.
+
+**Returns** `tuple[float, float, float, float]`: `(x, y, z, r)`; position in mm, rotation in degrees.
+
+**Raises** [`DobotProtocolError`](errors.md#dobotprotocolerror): the reply is too short.
 
 ---
 
@@ -177,6 +196,30 @@ for x, y in [(200, 0), (220, 20), (240, 0)]:
     bot.cp(x, y, -40, velocity=80)
 bot.wait_idle()
 ```
+
+---
+
+## `Magician.cp_laser` {#cp_laser}
+
+```python
+Magician.cp_laser(x, y, z, *, power, mode=1) -> int
+```
+
+Queue a continuous-path segment for laser engraving. The same as [`cp`](#cp), with the laser power in place of the velocity.
+
+**Parameters**
+
+| Name | Type | Description |
+|---|---|---|
+| `x`, `y`, `z` | `float` | Target position, mm. |
+| `power` | `float` | Laser power, `0` to `100`. |
+| `mode` | `int`, default `1` | `1` for an absolute target, `0` for a target relative to the current position. |
+
+**Returns** `int`: queue index of the segment.
+
+**Raises** `ValueError`: `power` is outside `0` to `100`.
+
+**See also** [`set_cp_params`](speed.md#set_cp_params), [`set_endeffector_laser`](end-effectors.md#set_endeffector_laser).
 
 ---
 

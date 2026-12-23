@@ -12,8 +12,8 @@
 | [`Magician.Stepper1`, `Magician.Stepper2`](#stepper1) | Conveyor motor indices. |
 | [`Magician.get_device_serial_number`](#get_device_serial_number) | Read the serial number of the arm. |
 | [`Magician.get_device_name`](#get_device_name) | Read the device name. |
-| [`Magician.set_device_name`](#set_device_name) | Set the device name. |
 | [`Magician.get_device_version`](#get_device_version) | Read the firmware version. |
+| [`Magician.get_device_time`](#get_device_time) | Read the arm's tick counter. |
 | [`Dobot`](#dobot) | Alias of `Magician`. |
 
 ---
@@ -139,22 +139,6 @@ Read the device name.
 
 ---
 
-## `Magician.set_device_name` {#set_device_name}
-
-```python
-Magician.set_device_name(name) -> None
-```
-
-Set the device name.
-
-**Parameters**
-
-| Name | Type | Description |
-|---|---|---|
-| `name` | `str` | New name. ASCII characters only. |
-
----
-
 ## `Magician.get_device_version` {#get_device_version}
 
 ```python
@@ -164,6 +148,20 @@ Magician.get_device_version() -> tuple[int, int, int]
 Read the firmware version.
 
 **Returns** `tuple[int, int, int]`: `(major, minor, revision)`.
+
+---
+
+## `Magician.get_device_time` {#get_device_time}
+
+```python
+Magician.get_device_time() -> int
+```
+
+Read the arm's system tick counter (`gSystick` in the Dobot protocol). It counts from when the arm started, and starts again after a reset. The control panel uses it to keep its controls disabled while the arm starts up.
+
+**Returns** `int`: the tick count.
+
+**Raises** [`DobotProtocolError`](errors.md#dobotprotocolerror): the reply has no tick count.
 
 ---
 

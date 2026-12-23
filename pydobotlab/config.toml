@@ -26,9 +26,11 @@ pose_hz = 30.0                # pose readout refresh rate
 alarm_hz = 2.0                # alarm banner refresh rate
 watchdog_interval = 2.0       # time between connection checks
 watchdog_failures = 3         # checks in a row without an answer before the panel closes its connection
+boot_seconds = 10.0           # the controls stay disabled until the arm has run this long since it started (LED green after about 7 s)
 
 [motion]
 speed = 50.0                  # percent: move and jog speed of an arm without its own speed below
+home_stall_seconds = 5.0      # homing fails when the arm stops moving this long before it reaches home
 
 # Speed of each arm, by serial number. Saved when the speed is set in the
 # control panel or with motion_params; the panel sets it when it connects.
@@ -65,6 +67,18 @@ panel_connection_lost = "lost the connection to {port!r} through the control pan
 # The arm did not answer, or its serial link failed. {port} is the arm's port
 # and {error} the cause.
 arm_not_responding = "the arm on {port!r} is not responding ({error}). Check that it is turned on and its USB cable is connected."
+# What to do after an alarm stopped the program. The limit text is used when
+# the arm is at a limit, where clearing the alarm does not work.
+alarm_remedy = "Clear it with clear_alarm() or the panel's Clear Alarm button, then run the program again."
+limit_alarm_remedy = "The arm is at a limit. Jog it back in the control panel, press Clear Alarm if an alarm is still shown, then run the program again."
+# An alarm that came back after clear_alarm().
+alarm_persists_remedy = "Remove its cause first, then clear it again."
+limit_alarm_persists_remedy = "The arm is still at its limit, so the alarm cannot be cleared. Jog it back in the control panel; the alarm then ends by itself."
+# set_home() stopped because the arm stopped moving before it reached home.
+home_stopped = "homing stopped before the arm reached its home position. Something may be blocking the arm. Clear the space around it, then home again."
 # The arm did not take a command of a batch() block. {number} is the position
 # of the command in the batch.
 queue_full = "the arm did not take command {number} of this batch because its command queue was full, so the batch was stopped. Do not send commands from the control panel or another program while a batch runs, then run the program again."
+# A program tried to send a command that no pydobotlab function sends.
+# {command_id} is the command number and {direction} is "read" or "write".
+command_not_allowed = "command {command_id} ({direction}) is not allowed."

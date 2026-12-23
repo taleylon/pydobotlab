@@ -9,7 +9,9 @@ DobotError
 │   ├── DobotPortInUseError
 │   └── DobotPermissionError
 ├── DobotProtocolError
+├── DobotCommandNotAllowedError
 ├── DobotTimeoutError
+├── DobotHomingError
 ├── DobotQueueFullError
 └── DobotAlarmError
     ├── DobotKinematicError
@@ -26,7 +28,9 @@ DobotError
 | [`DobotPortInUseError`](#dobotportinuseerror) | The port is busy. |
 | [`DobotPermissionError`](#dobotpermissionerror) | Access to the port was denied. |
 | [`DobotProtocolError`](#dobotprotocolerror) | A malformed frame was received. |
+| [`DobotCommandNotAllowedError`](#dobotcommandnotallowederror) | A command that no function sends was refused. |
 | [`DobotTimeoutError`](#dobottimeouterror) | A response or wait timed out. |
+| [`DobotHomingError`](#dobothomingerror) | Homing stopped before the arm reached home. |
 | [`DobotQueueFullError`](#dobotqueuefullerror) | The arm did not take a command of a batch. |
 | [`DobotAlarmError`](#dobotalarmerror) | The arm reported an alarm. |
 | [`DobotKinematicError`](#dobotkinematicerror) | A planning, motion, or limit alarm. |
@@ -77,9 +81,23 @@ A malformed frame was received: invalid header, length, or checksum.
 
 ---
 
+## `DobotCommandNotAllowedError` {#dobotcommandnotallowederror}
+
+A command that no pydobotlab function sends was refused. It was not sent to the arm.
+
+pydobotlab sends only the commands of its functions. Settings that have no function, such as the home position, the calibration, and the device name, cannot be changed. The control panel's broker refuses such commands also from other programs.
+
+---
+
 ## `DobotTimeoutError` {#dobottimeouterror}
 
 No response arrived within the read timeout, or a wait exceeded its `timeout`. Raised by any command and by [`wait_for`](queue.md#wait_for), [`wait_idle`](queue.md#wait_idle), and [`move_to`](motion.md#move_to).
+
+---
+
+## `DobotHomingError` {#dobothomingerror}
+
+Homing stopped before the arm reached its home position: the arm stopped moving for 5 seconds before homing ended, for example because something blocks it. Raised by [`set_home`](motion.md#set_home). The arm's command queue is cleared, so the arm takes new commands. Clear the space around the arm, then home it again.
 
 ---
 

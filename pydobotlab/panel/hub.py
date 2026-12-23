@@ -7,6 +7,8 @@ panel to be reopened from the hub.
 
 from __future__ import annotations
 
+from collections import Counter
+
 from PySide6.QtCore import QSize, Qt, QThread, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
@@ -68,7 +70,8 @@ class HubWindow(QMainWindow):
         self._developer = developer  # show ports; passed on to each control panel
         self._broker = broker  # the broker this app started and stops on quit, if any
         self._panels: dict[str, ControlPanel] = {}  # port -> panel
-        self._numbers: dict[str, int] = {}  # port -> number in "Dobot Magician <number>"
+        self._numbers: dict[str, int] = {}  # arm -> number in "Dobot Magician <number>"
+        self._arms: dict[str, str] = {}  # port -> arm on it, as found by the scans
         self._worker: DiscoveryWorker | None = None  # the running scan, if any
         self._rescan_requested: bool = False  # refresh() was called during a scan
 
@@ -166,12 +169,25 @@ class HubWindow(QMainWindow):
         self._notice.setVisible(False)
         return True
 
+    def remember_arms(self, devices: list) -> None:
+        """Note which arm is on which port. An arm is known by its serial number, so
+        it keeps its number when it comes back on another port (Linux gives a
+        restarted arm a new port while the old one is still open). Arms that
+        share a serial number are known by their port."""
+        counts = Counter(device.serial_number for device in devices)
+        for device in devices:
+            unique = device.serial_number and counts[device.serial_number] == 1
+            self._arms[device.port] = (
+                f"serial {device.serial_number}" if unique else f"port {device.port}"
+            )
+
     def device_name(self, port: str) -> str:
         """``Dobot Magician <number>``, numbered in the order the arms are first found.
-        A port keeps its number for the session."""
-        if port not in self._numbers:
-            self._numbers[port] = len(self._numbers) + 1
-        return f"Dobot Magician {self._numbers[port]}"
+        An arm keeps its number for the session."""
+        arm = self._arms.get(port, f"port {port}")
+        if arm not in self._numbers:
+            self._numbers[arm] = len(self._numbers) + 1
+        return f"Dobot Magician {self._numbers[arm]}"
 
     def device_label(self, port: str) -> str:
         """The arm's row in the list: its name, and its port in developer mode."""
@@ -197,6 +213,7 @@ class HubWindow(QMainWindow):
         other_devices = [failure for failure in failures if failure.reason == "no_reply"]
         open_failures = [failure for failure in failures if failure.reason != "no_reply"]
 
+        self.remember_arms(devices)
         for device in devices:
             label = self.device_label(device.port)
             item = QTreeWidgetItem([label])

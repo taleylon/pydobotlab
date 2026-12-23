@@ -33,6 +33,7 @@ from __future__ import annotations
 import math
 import struct
 import threading
+import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -55,6 +56,14 @@ from .protocol import (
 # (0x11), the code the real arm reports for an unreachable target, so students
 # can test their error handling without hardware.
 ALARM_OUT_OF_WORKSPACE_CODE = 0x11
+
+# A simulated arm starts as if switched on this long ago, so it has finished
+# starting up. FakeDobot.restart() sets its clock back to 0.
+STARTED_SECONDS_AGO = 60.0
+
+# Where Home moves a simulated arm (x, y, z in mm, r in degrees), as the stored
+# home position of the arm.
+HOME_POSITION = (200.0, 0.0, 50.0, 0.0)
 
 
 # ---------------------------------------------------------------------------
@@ -223,6 +232,13 @@ class FakeDobot:
         self._queue_executed = 0
         self._alarms = bytearray(16)
         self._color_sensor = (200, 100, 50)  # arbitrary RGB
+        # (enable, on) of the laser, suction cup, and gripper, as the arm reports them.
+        self._end_effectors: dict[int, bytes] = {
+            CommandID.GET_SET_END_EFFECTOR_LASER: b"\x00\x00",
+            CommandID.GET_SET_END_EFFECTOR_SUCTION_CUP: b"\x00\x00",
+            CommandID.GET_SET_END_EFFECTOR_GRIPPER: b"\x00\x00",
+        }
+        self._started_at = time.monotonic() - STARTED_SECONDS_AGO  # GetDeviceTime counts from here
         self._lock = threading.Lock()
         # _speed is computed above from baseline * vel_ratio.
         self._tick_seconds = 1.0 / max(1.0, float(tick_hz))
@@ -390,6 +406,11 @@ class FakeDobot:
         self._stop.set()
         self._thread.join(timeout=1.0)
 
+    def restart(self) -> None:
+        """Start the arm's clock again, as after a reset or power-on."""
+        with self._lock:
+            self._started_at = time.monotonic()
+
     # ---- helpers used by the frame handler --------------------------------
 
     def enqueue_home(self) -> int:
@@ -402,7 +423,7 @@ class FakeDobot:
 
         def start() -> list[MotionTarget]:
             state = self._state
-            home_x, home_y, home_z, home_r = 200.0, 0.0, 50.0, 0.0
+            home_x, home_y, home_z, home_r = HOME_POSITION
             lift_z = max(state.z, home_z) + 60.0  # safe altitude above both poses
             return [
                 MotionTarget(x=state.x, y=state.y, z=lift_z, r=state.r),
@@ -461,7 +482,23 @@ class FakeDobot:
                 self.advance_queue()
             return pack(command_id, frame.ctrl, b"")
 
+        # --- End effectors -------------------------------------------------
+        if command_id in self._end_effectors:
+            if is_write and len(params) >= 2:
+                new_state = bytes(params[:2])
+
+                def set_end_effector() -> None:
+                    self._end_effectors[command_id] = new_state
+
+                return self.apply_write(command_id, frame.ctrl, is_queued, set_end_effector)
+            with self._lock:
+                return pack(command_id, frame.ctrl, self._end_effectors[command_id])
+        if command_id == CommandID.GET_SET_END_EFFECTOR_PARAMS and not is_write:
+            return pack(command_id, frame.ctrl, pack_floats(TOOL_OFFSET_MM, 0.0, 0.0))
+
         # --- HOME ----------------------------------------------------------
+        if command_id == CommandID.GET_SET_HOME_PARAMS and not is_write:
+            return pack(command_id, frame.ctrl, pack_floats(*HOME_POSITION))
         if command_id == CommandID.SET_HOME_CMD:
             queue_index = self.enqueue_home()
             return pack(command_id, frame.ctrl, struct.pack("<Q", queue_index))
@@ -589,6 +626,10 @@ class FakeDobot:
             return pack(command_id, frame.ctrl, payload)
         if command_id == CommandID.GET_DEVICE_VERSION:
             return pack(command_id, frame.ctrl, bytes((1, 9, 0)))
+        if command_id == CommandID.GET_DEVICE_TIME:
+            with self._lock:
+                milliseconds = int((time.monotonic() - self._started_at) * 1000)
+            return pack(command_id, frame.ctrl, struct.pack("<I", milliseconds & 0xFFFFFFFF))
 
         # --- Color sensor (read returns r, g, b) ---------------------------
         if command_id == CommandID.GET_SET_COLOR_SENSOR and not is_write:
