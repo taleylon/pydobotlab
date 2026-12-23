@@ -32,6 +32,7 @@ from .errors import (
     DobotPermissionError,
     DobotPortInUseError,
     DobotProtocolError,
+    DobotQueueFullError,
     DobotSystemAlarmError,
     DobotTimeoutError,
 )
@@ -66,6 +67,7 @@ __all__ = [
     "DobotError",
     "DobotProtocolError",
     "DobotTimeoutError",
+    "DobotQueueFullError",
     "DobotConfigError",
     "DobotConnectionError",
     "DobotPortInUseError",
@@ -77,4 +79,4 @@ __all__ = [
     "DobotSystemAlarmError",
 ]
 
-__version__ = "0.2.2.1"
+__version__ = "0.2.2.2"

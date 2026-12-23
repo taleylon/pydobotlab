@@ -18,6 +18,8 @@ print(bot.get_pose())
 
 Inside [`batch`](../api/queue.md#batch), commands are only queued. When the block exits, the arm runs the whole sequence without waiting for Python between moves, and the block waits until it ends.
 
+A block can have any number of commands. The arm's queue holds 32; the rest are sent while the arm runs.
+
 ```python
 with bot.batch():
     for x, y in points:

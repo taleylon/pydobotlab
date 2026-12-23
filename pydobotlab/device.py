@@ -29,6 +29,7 @@ from .discovery import find_free_port, no_dobot_found_error
 from .errors import (
     DobotConnectionError,
     DobotError,
+    DobotQueueFullError,
     DobotTimeoutError,
 )
 from .protocol import (
@@ -389,13 +390,65 @@ class Magician:
         return self.send_command(command_id, params, write=True, queued=False)
 
     def queue_command(self, command_id: int, params: bytes = b"") -> int:
-        """Queue a write and track its index for :meth:`wait_idle`."""
+        """Queue a write and return its queue index.
+
+        Inside :meth:`batch`, a command that does not fit in the arm's queue
+        is kept until the block ends; its index is the one the arm is expected
+        to give it. The queue does not run inside a batch, so the free space is
+        read from the arm once and counted down, as Dobot's own DLL does.
+        """
+        state = self._batch_state
+        if not state.depth:
+            return self._send_queued_command(command_id, params)
+        with state.lock:
+            if state.free_slots is None:
+                state.free_slots = self.queued_cmd_left_space()
+            if state.free_slots > 0:
+                state.free_slots -= 1
+                return self._send_batch_command(command_id, params)
+            state.waiting.append((command_id, params))
+            return state.last_index + len(state.waiting)
+
+    def _send_queued_command(self, command_id: int, params: bytes) -> int:
+        """Send a queued write and track its index for :meth:`wait_idle`."""
         frame = self.send_command(command_id, params, write=True, queued=True)
         index = unpack_u64(frame.params)
         with self._index_lock:
             if index > self._last_queued_index:
                 self._last_queued_index = index
         return index
+
+    def _send_batch_command(self, command_id: int, params: bytes) -> int:
+        """Send one command of a batch and check that the arm took it.
+
+        A full queue drops a new command without an error: the arm answers
+        with the index of the last command it took.
+        """
+        state = self._batch_state
+        index = self._send_queued_command(command_id, params)
+        state.sent += 1
+        if index <= state.last_index:
+            self._raise_active_alarm()
+            self._discard_queue()
+            message = get_config()["messages"]["queue_full"]
+            raise DobotQueueFullError(message.format(number=state.sent))
+        state.last_index = index
+        return index
+
+    def _send_waiting_commands(self, *, poll: float = 0.02) -> None:
+        """Send the commands of a batch that did not fit in the arm's queue.
+
+        Called while the queue runs, so its free space only grows: sending as
+        many commands as there are free slots never overfills it.
+        """
+        waiting = self._batch_state.waiting
+        while waiting:
+            self._raise_active_alarm()
+            free_slots = self.queued_cmd_left_space()
+            if not free_slots:
+                time.sleep(poll)
+            for _ in range(min(free_slots, len(waiting))):
+                self._send_batch_command(*waiting.popleft())
 
     def read_command(self, command_id: int, params: bytes = b"") -> Frame:
         """Read a command response without adding to the firmware queue."""
@@ -908,13 +961,7 @@ class Magician:
         while True:
             current = self.queued_cmd_current_index()
             if raise_on_alarm:
-                active = self.get_alarms()
-                if active:
-                    try:
-                        self.clear_queue()
-                    except DobotError:
-                        pass  # the alarm is the error to report
-                    raise alarm_error(active, "The arm reported an alarm", ALARM_REMEDY)
+                self._raise_active_alarm()
             if current >= index:
                 return
             if deadline is not None and time.monotonic() >= deadline:
@@ -922,6 +969,20 @@ class Magician:
                     f"queued cmd {index} not reached within {timeout}s (currently at {current})"
                 )
             time.sleep(poll)
+
+    def _raise_active_alarm(self) -> None:
+        """Discard the queue and raise the exception for the active alarms, if any."""
+        active = self.get_alarms()
+        if active:
+            self._discard_queue()
+            raise alarm_error(active, "The arm reported an alarm", ALARM_REMEDY)
+
+    def _discard_queue(self) -> None:
+        """Clear the queue before raising an error, which stays the one reported."""
+        try:
+            self.clear_queue()
+        except DobotError:
+            pass
 
     def wait_idle(
         self,
@@ -940,7 +1001,8 @@ class Magician:
         block, then run them on exit and wait until they finish. DobotLab
         itself doesn't expose this idiom; it lets you queue an entire
         drawing first, then run it as a single continuous program at full
-        motion-planning speed."""
+        motion-planning speed. The block can have more commands than the
+        arm's queue holds: the rest are sent while the arm runs."""
         return batch_context(self)
 
     # ---- Real-time pose stream ----------------------------------------
