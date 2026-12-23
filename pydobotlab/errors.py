@@ -61,6 +61,15 @@ class DobotHomingError(DobotError):
     """
 
 
+class DobotQueueFullError(DobotError):
+    """The arm did not take a command of a ``batch()`` block: its queue was full.
+
+    ``batch()`` sends only as many commands as the queue has free slots, so
+    this happens when another program or the control panel queues commands at
+    the same time. The rest of the batch is discarded.
+    """
+
+
 class DobotAlarmError(DobotError):
     """The arm reported one or more alarms.
 
