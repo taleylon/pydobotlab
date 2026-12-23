@@ -2,6 +2,16 @@
 
 All notable changes to pydobotlab. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.2.2] - 2026-12-23
+
+### Added
+
+- `DobotQueueFullError`, raised by `batch()` when the arm did not take a command because its queue was full, for example because the control panel sent commands at the same time. The rest of the batch is discarded.
+
+### Fixed
+
+- A `batch()` block with more commands than the arm's queue holds (32) stopped partway through with no error. A block can now have any number of commands: those that do not fit are sent while the arm runs, only as many at a time as the queue has free slots, so the arm does not pause between them.
+
 ## [0.2.2.1] - 2026-11-04
 
 ### Changed
@@ -197,6 +207,7 @@ All notable changes to pydobotlab. The format follows [Keep a Changelog](https:/
 
 First release: the Python functions of the DobotLab Magician manual over serial, the firmware command queue, alarms, pose streaming, port discovery, the broker, the PySide6 control panel, and the simulator.
 
+[0.2.2.2]: https://github.com/taleylon/pydobotlab/compare/v0.2.2.1...v0.2.2.2
 [0.2.2.1]: https://github.com/taleylon/pydobotlab/compare/v0.2.2...v0.2.2.1
 [0.2.2]: https://github.com/taleylon/pydobotlab/compare/v0.2.1.1...v0.2.2
 [0.2.1.1]: https://github.com/taleylon/pydobotlab/compare/v0.2.1...v0.2.1.1

@@ -15,11 +15,16 @@ This module exposes that mechanism as a Python context manager:
 Inside the ``with`` block, queue execution is paused and commands are only
 queued. On exit, the arm runs them and the block waits until they finish.
 If the block raises, the queued commands are discarded instead.
+
+A block can have more commands than the arm's queue holds. Those that do not
+fit wait in Python, and are sent while the arm runs the ones before them, only
+as many at a time as the queue has free slots.
 """
 
 from __future__ import annotations
 
 import threading
+from collections import deque
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
@@ -32,13 +37,27 @@ class BatchState:
 
     A counter rather than a boolean so that nested ``with dobot.batch():``
     blocks DTRT - only the outermost block actually pauses/resumes the queue.
+
+    The queue does not run inside a batch, so its free space only shrinks:
+    ``free_slots`` is read from the arm at the first queued command of the
+    outermost block and counted down. ``waiting`` holds the commands that did
+    not fit, as ``(command_id, params)``. ``sent`` counts the commands sent and
+    ``last_index`` is the queue index of the last one.
     """
 
-    __slots__ = ("depth", "lock")
+    __slots__ = ("depth", "free_slots", "last_index", "lock", "sent", "waiting")
 
     def __init__(self) -> None:
         self.depth = 0
         self.lock = threading.Lock()
+        self.reset()
+
+    def reset(self) -> None:
+        """Forget the commands of the previous batch."""
+        self.free_slots: int | None = None
+        self.waiting: deque[tuple[int, bytes]] = deque()
+        self.sent = 0
+        self.last_index = -1
 
 
 @contextmanager
@@ -54,6 +73,7 @@ def batch_context(dobot: Dobot):
         if state.depth == 0:
             dobot.stop_queue()
             dobot.clear_queue()
+            state.reset()
         state.depth += 1
     try:
         yield dobot
@@ -70,4 +90,5 @@ def batch_context(dobot: Dobot):
         is_outermost = state.depth == 0
     if is_outermost:
         dobot.start_queue()
+        dobot._send_waiting_commands()  # noqa: SLF001
         dobot.wait_idle()

@@ -40,6 +40,7 @@ speed_mm_per_s = 200.0        # point-to-point speed at 100 %
 jog_speed_mm_per_s = 80.0     # Cartesian jog speed at 100 %
 jog_speed_deg_per_s = 60.0    # joint and R jog speed at 100 %
 tick_hz = 30.0                # motion update rate
+queue_capacity = 32           # commands the simulated queue holds, as on the real arm
 # The simulator checks targets against the real arm's joint ranges and arm
 # lengths, not against [workspace].
 
@@ -64,3 +65,6 @@ panel_connection_lost = "lost the connection to {port!r} through the control pan
 # The arm did not answer, or its serial link failed. {port} is the arm's port
 # and {error} the cause.
 arm_not_responding = "the arm on {port!r} is not responding ({error}). Check that it is turned on and its USB cable is connected."
+# The arm did not take a command of a batch() block. {number} is the position
+# of the command in the batch.
+queue_full = "the arm did not take command {number} of this batch because its command queue was full, so the batch was stopped. Do not send commands from the control panel or another program while a batch runs, then run the program again."

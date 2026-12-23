@@ -10,6 +10,7 @@ DobotError
 │   └── DobotPermissionError
 ├── DobotProtocolError
 ├── DobotTimeoutError
+├── DobotQueueFullError
 └── DobotAlarmError
     ├── DobotKinematicError
     ├── DobotOverspeedError
@@ -26,6 +27,7 @@ DobotError
 | [`DobotPermissionError`](#dobotpermissionerror) | Access to the port was denied. |
 | [`DobotProtocolError`](#dobotprotocolerror) | A malformed frame was received. |
 | [`DobotTimeoutError`](#dobottimeouterror) | A response or wait timed out. |
+| [`DobotQueueFullError`](#dobotqueuefullerror) | The arm did not take a command of a batch. |
 | [`DobotAlarmError`](#dobotalarmerror) | The arm reported an alarm. |
 | [`DobotKinematicError`](#dobotkinematicerror) | A planning, motion, or limit alarm. |
 | [`DobotOverspeedError`](#dobotoverspeederror) | A joint over-speed alarm. |
@@ -78,6 +80,12 @@ A malformed frame was received: invalid header, length, or checksum.
 ## `DobotTimeoutError` {#dobottimeouterror}
 
 No response arrived within the read timeout, or a wait exceeded its `timeout`. Raised by any command and by [`wait_for`](queue.md#wait_for), [`wait_idle`](queue.md#wait_idle), and [`move_to`](motion.md#move_to).
+
+---
+
+## `DobotQueueFullError` {#dobotqueuefullerror}
+
+The arm did not take a command of a [`batch`](queue.md#batch) block because its command queue was full. This happens when the control panel or another program sends commands while the batch runs. The rest of the batch is discarded.
 
 ---
 

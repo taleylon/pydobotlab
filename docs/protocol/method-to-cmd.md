@@ -5,7 +5,7 @@ Each `Magician` method that sends a protocol command, in alphabetical order, wit
 | Method | Cmd ID | Ctrl | Param layout | Notes |
 |--------|-------:|------|--------------|-------|
 | [`batch()` *(enter)*](../api/queue.md#batch) | 241, 245 | `0x01` | – | `SET_QUEUED_CMD_STOP_EXEC`, then `SET_QUEUED_CMD_CLEAR`. Outermost block only. |
-| [`batch()` *(exit)*](../api/queue.md#batch) | 240 | `0x01` | – | `SET_QUEUED_CMD_START_EXEC`, then waits as `wait_idle`. If the block raised: `SET_QUEUED_CMD_CLEAR` (245), then `SET_QUEUED_CMD_START_EXEC`. Outermost block only. |
+| [`batch()` *(exit)*](../api/queue.md#batch) | 240 | `0x01` | – | `SET_QUEUED_CMD_START_EXEC`, then sends the commands that did not fit in the queue, as many at a time as `GET_QUEUED_CMD_LEFT_SPACE` (247) reports free, then waits as `wait_idle`. If the block raised: `SET_QUEUED_CMD_CLEAR` (245), then `SET_QUEUED_CMD_START_EXEC`. Outermost block only. |
 | [`clear_alarm`](../api/alarms.md#clear_alarm) | 20 | `0x01` | – | Followed by a get of ID 20 after 0.2 s. |
 | [`clear_queue`](../api/queue.md#clear_queue) | 245 | `0x01` | – | |
 | [`connect`](../api/magician.md#connect) | 245, 240 | `0x01` | – | `SET_QUEUED_CMD_CLEAR`, then `SET_QUEUED_CMD_START_EXEC`. Omitted with `auto_start_queue=False`. |

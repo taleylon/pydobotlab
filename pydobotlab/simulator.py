@@ -185,6 +185,7 @@ class FakeDobot:
         speed_mm_per_s: float | None = None,
         tick_hz: float | None = None,
         serial_number: str = "SIM-MAGICIAN",
+        queue_capacity: int | None = None,
     ) -> None:
         settings = get_config()["simulator"]
         speed_mm_per_s = settings["speed_mm_per_s"] if speed_mm_per_s is None else speed_mm_per_s
@@ -193,6 +194,9 @@ class FakeDobot:
         self.serial_number = serial_number
         self._state = ArmState()
         self._queue: deque[QueuedCommand] = deque()
+        self.queue_capacity = (
+            settings["queue_capacity"] if queue_capacity is None else queue_capacity
+        )
         self._queue_running = True  # SET_QUEUED_CMD_START_EXEC / STOP_EXEC
         # While set, the sim_loop nudges the pose in this direction every
         # tick and the queue waits. set_jog_cmd(IDLE) clears it.
@@ -285,8 +289,14 @@ class FakeDobot:
         *,
         runs_during_alarm: bool = False,
     ) -> int:
-        """Add a command to the queue and return its queue index."""
+        """Add a command to the queue and return its queue index.
+
+        A full queue drops the command and returns the last index, as the real
+        arm does.
+        """
         with self._lock:
+            if len(self._queue) >= self.queue_capacity:
+                return self._queue_added
             self._queue_added += 1
             self._queue.append(
                 QueuedCommand(
@@ -545,7 +555,9 @@ class FakeDobot:
                 queue_index = self._queue_executed
             return pack(command_id, frame.ctrl, struct.pack("<Q", queue_index))
         if command_id == CommandID.GET_QUEUED_CMD_LEFT_SPACE:
-            return pack(command_id, frame.ctrl, struct.pack("<I", 32))
+            with self._lock:
+                free_slots = max(0, self.queue_capacity - len(self._queue))
+            return pack(command_id, frame.ctrl, struct.pack("<I", free_slots))
         if command_id in (
             CommandID.SET_QUEUED_CMD_START_EXEC,
             CommandID.SET_QUEUED_CMD_STOP_EXEC,
