@@ -42,6 +42,7 @@ speed_mm_per_s = 200.0        # point-to-point speed at 100 %
 jog_speed_mm_per_s = 80.0     # Cartesian jog speed at 100 %
 jog_speed_deg_per_s = 60.0    # joint and R jog speed at 100 %
 tick_hz = 30.0                # motion update rate
+queue_capacity = 32           # commands the simulated queue holds, as on the real arm
 # The simulator checks targets against the real arm's joint ranges and arm
 # lengths, not against [workspace].
 
@@ -75,6 +76,9 @@ alarm_persists_remedy = "Remove its cause first, then clear it again."
 limit_alarm_persists_remedy = "The arm is still at its limit, so the alarm cannot be cleared. Jog it back in the control panel; the alarm then ends by itself."
 # set_home() stopped because the arm stopped moving before it reached home.
 home_stopped = "homing stopped before the arm reached its home position. Something may be blocking the arm. Clear the space around it, then home again."
+# The arm did not take a command of a batch() block. {number} is the position
+# of the command in the batch.
+queue_full = "the arm did not take command {number} of this batch because its command queue was full, so the batch was stopped. Do not send commands from the control panel or another program while a batch runs, then run the program again."
 # A program tried to send a command that no pydobotlab function sends.
 # {command_id} is the command number and {direction} is "read" or "write".
 command_not_allowed = "command {command_id} ({direction}) is not allowed."
